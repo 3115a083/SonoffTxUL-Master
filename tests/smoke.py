@@ -1,7 +1,7 @@
 """Run in the official HA container with a temporary configuration."""
 import asyncio
 import tempfile
-from homeassistant import bootstrap
+from homeassistant import bootstrap, loader
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -11,7 +11,9 @@ async def run():
         import os
         os.symlink("/repo/custom_components", path + "/custom_components")
         hass = HomeAssistant(path)
-        await bootstrap.async_from_config_dict({}, hass)
+        loader.async_setup(hass)
+        hass.config.skip_pip = True
+        assert await bootstrap.async_from_config_dict({"frontend": {}}, hass)
         assert await async_setup_component(hass, "txul_master", {})
         result = await hass.config_entries.flow.async_init("txul_master", context={"source": "user"})
         assert result["type"] == "form", result

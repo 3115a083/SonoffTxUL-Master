@@ -12,4 +12,8 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests
       - run: python3 -m compileall -q custom_components
+      - run: node --check custom_components/txul_master/www/editor.js
+      - run: |
+          google-chrome --headless --disable-gpu --virtual-time-budget=3000 --dump-dom "file://$PWD/tests/editor.html" > /tmp/dom.html
+          grep -q '<output>PASS</output>' /tmp/dom.html
       - run: docker run --rm -v "$PWD:/repo:ro" --entrypoint python ghcr.io/home-assistant/home-assistant:stable /repo/tests/smoke.py

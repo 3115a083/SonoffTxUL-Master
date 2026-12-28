@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><txul-editor></txul-editor><output></output>
+<script src="../custom_components/txul_master/www/editor.js"></script>
+<script>
+(async()=>{
+ const el=document.querySelector("txul-editor")
+ let saved
+ const data={devices:{sample:{name:"Test <script>",leds:{"light.left":"Light - Left"},speaker:"bell",gestures:["1:click","left","multi"]}},profiles:{},revision:0,domains:{toggle:"light switch"},last:{}}
+ el.hass={states:{"light.room":{attributes:{friendly_name:"Lesen"},state:"on"}},callWS:async m=>{if(m.profile)saved=m.profile;return data}}
+ await Promise.resolve()
+ const find=q=>el.shadowRoot.querySelector(q)
+ const click=id=>find('[data-cmd="'+id+'"]').click()
+ click("add/1:click")
+ const target=find('[data-key="target0"]')
+ target.value="light.room"
+ target.dispatchEvent(new Event("input",{bubbles:true}))
+ el.hass=el.hass
+ click("tab/lights")
+ click("add")
+ click("tab/bells")
+ click("add")
+ click("tab/rest")
+ click("tab/actions")
+ if(find('[data-key="target0"]').value!=="light.room")throw Error("Lost draft")
+ click("save")
+ await Promise.resolve()
+ if(saved.actions[0].targets[0]!=="light.room"||!saved.bells.length||!saved.lights.length)throw Error("Missing payload")
+ document.querySelector("output").textContent="PASS"
+})()
+</script>
