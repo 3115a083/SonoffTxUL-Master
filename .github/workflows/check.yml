@@ -1,0 +1,38 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests
+      - run: python3 -m compileall -q custom_components
+      - run: node --check custom_components/txul_master/www/editor.js
+      - run: |
+          google-chrome --headless --disable-gpu --virtual-time-budget=3000 --dump-dom "file://$PWD/tests/editor.html" > /tmp/dom.html
+          grep -q '<output>PASS</output>' /tmp/dom.html || { head -c 1300 /tmp/dom.html; exit 1; }
+      - if: ${{ !cancelled() }}
+        run: docker run --rm -v "$PWD:/repo:ro" --entrypoint python ghcr.io/home-assistant/home-assistant:stable /repo/tests/smoke.py
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == '3115a083/SonoffTxUL-Master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish tested beta once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          repo=3115a083/SonoffTxUL-Master
+          version=$(gh api "repos/$repo/contents/custom_components/txul_master/manifest.json?ref=$GITHUB_SHA" --jq .content | base64 -d | jq -r .version)
+          test "$version" = "0.1.0-beta" || exit 0
+          if ! gh release view v0.1.0-beta -R "$repo" >/dev/null 2>&1; then
+            gh release create v0.1.0-beta -R "$repo" --target "$GITHUB_SHA" --prerelease --title "TX Ultimate Master 0.1.0-beta" --notes "Erste HACS-Testversion für TX Ultimate Easy. Einrichtung und Firmwarevoraussetzungen siehe README. Hardwareabnahme offen."
+          fi

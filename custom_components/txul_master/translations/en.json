@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "TX Ultimate Master",
+        "description": "Add the local editor for ESPHome switches. Rules only run after saving."
+      }
+    },
+    "abort": {
+      "already_configured": "Already configured."
+    }
+  }
+}

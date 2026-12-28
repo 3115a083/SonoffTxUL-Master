@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "TX Ultimate Master",
+        "description": "Richtet den lokalen Editor für deine ESPHome-Schalter ein. Regeln werden erst beim Speichern aktiv."
+      }
+    },
+    "abort": {
+      "already_configured": "Bereits eingerichtet."
+    }
+  }
+}
