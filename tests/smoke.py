@@ -22,7 +22,39 @@ async def run():
         await hass.async_block_till_done()
         entry = result["result"]
         assert entry.state.value == "loaded", entry.state
+        from custom_components.txul_master import devices, save
+        from types import SimpleNamespace
+        from unittest.mock import patch, Mock
+        from homeassistant.core import callback
+
+        dev = SimpleNamespace(id="node", model="tx_ultimate_easy", disabled_by=None,
+                              name="Test", name_by_user=None)
+        entity = SimpleNamespace(original_name="Button 2 - Click event", domain="binary_sensor")
+        node = SimpleNamespace(entry_id="fake", runtime_data=None)
+        hass.states.async_set("light.test", "off")
+        calls = []
+
+        @callback
+        def record(call):
+            calls.append(call.data["brightness_step_pct"])
+
+        hass.services.async_register("light", "turn_on", record)
+        with patch.object(type(hass.config_entries), "async_entries", return_value=[node]), \
+             patch("homeassistant.helpers.device_registry.async_entries_for_config_entry", return_value=[dev]), \
+             patch("homeassistant.helpers.entity_registry.async_entries_for_device", return_value=[entity]):
+            assert "2:click" in devices(hass)["node"]["gestures"]
+            connection = Mock()
+            connection.user.is_admin = True
+            profile = dict(actions=[dict(gesture="2:click", action="up", targets=["light.test"], step=15)],
+                           lights=[], bells=[], sleep="", home="")
+            save(hass, connection, dict(id=1, revision=0, device="node", profile=profile))
+            connection.send_result.assert_called_once()
+        hass.bus.async_fire("esphome.tx_ultimate_easy", dict(domain="touch", device_id="node",
+                            type="button", button_id="2", action="click"))
+        await hass.async_block_till_done()
+        assert calls == [15], calls
         assert await hass.config_entries.async_reload(entry.entry_id)
+        assert entry.runtime_data.profiles["node"] == profile
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 

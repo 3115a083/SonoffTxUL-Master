@@ -22,9 +22,11 @@ LOG = logging.getLogger(__name__)
 def devices(hass):
     result = {}
     registry = er.async_get(hass)
-    esphome_ids = {entry.entry_id for entry in hass.config_entries.async_entries("esphome")}
-    for dev in dr.async_get(hass).devices.values():
-        if dev.disabled_by or not esphome_ids.intersection(dev.config_entries):
+    devices_registry = dr.async_get(hass)
+    nodes = ((entry, dev) for entry in hass.config_entries.async_entries("esphome")
+             for dev in dr.async_entries_for_config_entry(devices_registry, entry.entry_id))
+    for entry, dev in nodes:
+        if dev.disabled_by:
             continue
         entries = er.async_entries_for_device(registry, dev.id, include_disabled_entities=True)
         if dev.model != "tx_ultimate_easy" and not any(
@@ -33,14 +35,11 @@ def devices(hass):
             continue
         leds, buttons, directions = {}, set(), set()
         speaker = None
-        for key in dev.config_entries:
-            entry = hass.config_entries.async_get_entry(key)
-            if entry and entry.domain == "esphome":
-                info = getattr(getattr(entry, "runtime_data", None), "device_info", None)
-                if info:
-                    service = info.name.replace("-", "_") + "_rtttl_play"
-                    if hass.services.has_service("esphome", service):
-                        speaker = service
+        info = getattr(getattr(entry, "runtime_data", None), "device_info", None)
+        if info:
+            service = info.name.replace("-", "_") + "_rtttl_play"
+            if hass.services.has_service("esphome", service):
+                speaker = service
         for e in entries:
             name = (e.original_name or e.entity_id).lower().replace("_", " ")
             if match := re.search(r"button ([1-4])\b", name):

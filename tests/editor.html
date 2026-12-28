@@ -5,7 +5,8 @@
  const el=document.querySelector("txul-editor")
  let saved
  const data={devices:{sample:{name:"Test <script>",leds:{"light.left":"Light - Left"},speaker:"bell",gestures:["1:click","left","multi"]}},profiles:{},revision:0,domains:{toggle:"light switch"},last:{}}
- el.hass={states:{"light.room":{attributes:{friendly_name:"Lesen"},state:"on"}},callWS:async m=>{if(m.profile)saved=m.profile;return data}}
+ const hass={states:{"light.room":{attributes:{friendly_name:"Lesen"},state:"on"}},callWS:async m=>{if(m.profile)saved=m.profile;return data}}
+ el.hass=hass
  await Promise.resolve()
  const find=q=>el.shadowRoot.querySelector(q)
  const click=id=>find('[data-cmd="'+id+'"]').click()
@@ -13,7 +14,7 @@
  const target=find('[data-key="target0"]')
  target.value="light.room"
  target.dispatchEvent(new Event("input",{bubbles:true}))
- el.hass=el.hass
+ el.hass={...hass}
  click("tab/lights")
  click("add")
  click("tab/bells")
