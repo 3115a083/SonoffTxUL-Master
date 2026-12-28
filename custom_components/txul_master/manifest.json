@@ -1,0 +1,17 @@
+{
+  "domain": "txul_master",
+  "name": "TX Ultimate Master",
+  "codeowners": [
+    "@3115a083"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "panel_custom",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/3115a083/SonoffTxUL-Master",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/3115a083/SonoffTxUL-Master/issues",
+  "version": "0.1.0-beta"
+}
