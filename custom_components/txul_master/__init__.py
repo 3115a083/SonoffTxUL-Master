@@ -22,8 +22,9 @@ LOG = logging.getLogger(__name__)
 def devices(hass):
     result = {}
     registry = er.async_get(hass)
+    esphome_ids = {entry.entry_id for entry in hass.config_entries.async_entries("esphome")}
     for dev in dr.async_get(hass).devices.values():
-        if dev.disabled_by or not any(domain == "esphome" for domain, _ in dev.identifiers):
+        if dev.disabled_by or not esphome_ids.intersection(dev.config_entries):
             continue
         entries = er.async_entries_for_device(registry, dev.id, include_disabled_entities=True)
         if dev.model != "tx_ultimate_easy" and not any(
@@ -46,7 +47,7 @@ def devices(hass):
                 buttons.add(match[1])
             if match := re.search(r"swipe[ -]+(left|right|up|down)", name):
                 directions.add(match[1])
-            if e.domain == "light" and not e.disabled_by:
+            if e.domain == "light" and e.platform == "esphome" and not e.disabled_by and "night mode" not in name:
                 leds[e.entity_id] = e.original_name or e.entity_id
         if not directions:
             directions.update(("left", "right", "up", "down"))

@@ -15,5 +15,6 @@ jobs:
       - run: node --check custom_components/txul_master/www/editor.js
       - run: |
           google-chrome --headless --disable-gpu --virtual-time-budget=3000 --dump-dom "file://$PWD/tests/editor.html" > /tmp/dom.html
-          grep -q '<output>PASS</output>' /tmp/dom.html
-      - run: docker run --rm -v "$PWD:/repo:ro" --entrypoint python ghcr.io/home-assistant/home-assistant:stable /repo/tests/smoke.py
+          grep -q '<output>PASS</output>' /tmp/dom.html || { head -c 1300 /tmp/dom.html; exit 1; }
+      - if: ${{ !cancelled() }}
+        run: docker run --rm -v "$PWD:/repo:ro" --entrypoint python ghcr.io/home-assistant/home-assistant:stable /repo/tests/smoke.py

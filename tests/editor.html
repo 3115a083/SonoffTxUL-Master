@@ -25,5 +25,5 @@
  await Promise.resolve()
  if(saved.actions[0].targets[0]!=="light.room"||!saved.bells.length||!saved.lights.length)throw Error("Missing payload")
  document.querySelector("output").textContent="PASS"
-})()
+})().catch(err=>document.querySelector('output').textContent=err.stack)
 </script>
