@@ -133,7 +133,7 @@ class Runtime:
                 self.sent = {e: v for e, v in self.sent.items() if e in active}
 
     def dispatch(self, domain, service, data):
-        if len(self.pending) < 32:
+        if len(self.pending) < 128:
             task = self.entry.async_create_background_task(
                 self.hass, self.call(domain, service, data), "TX action")
             self.pending.add(task)
@@ -170,7 +170,7 @@ class Runtime:
         code = gesture(event.data)
         if not isinstance(key, str) or not code:
             return
-        if key in self.profiles or key in devices(self.hass):
+        if key in self.profiles or key in self.last or key in devices(self.hass):
             self.last[key] = code
         for row in self.profiles.get(key, {}).get("actions", []):
             if row["gesture"] != code:

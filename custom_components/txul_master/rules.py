@@ -101,6 +101,9 @@ def validate(p, device, exists):
             pair = (row["gesture"], item)
             check(pair not in occupied, "Geste und Ziel sind bereits verknüpft")
             occupied.add(pair)
+    check(len(occupied) <= 128 and all(
+        sum(1 for code, _ in occupied if code == g) <= 32 for g in device["gestures"]
+    ), "Maximal 32 Ziele pro Geste und 128 pro Schalter")
     leds = set()
     sources = set()
     for row in p["lights"]:

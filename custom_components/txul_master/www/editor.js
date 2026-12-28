@@ -29,6 +29,7 @@ class Editor extends HTMLElement {
     this.h=value
     if(!this.started){this.started=true;this.load()}
     else if(this.profile && !this.frame && this.isConnected){
+      if(!this.profile.lights.length&&!this.profile.home&&!this.profile.sleep)return
       this.frame=requestAnimationFrame(()=>{this.frame=null;this.preview()})
     }
   }
@@ -41,7 +42,7 @@ class Editor extends HTMLElement {
     this.busy=true
     try{
       this.data=await this.h.callWS({type:"txul_master/read"})
-      this.choose(this.key||Object.keys(this.data.devices)[0]||Object.keys(this.data.profiles)[0],true)
+      this.choose((this.data.devices[this.key]||this.data.profiles[this.key]?this.key:null)||Object.keys(this.data.devices)[0]||Object.keys(this.data.profiles)[0],true)
     }catch(e){this.error=e.message||"Verbindung fehlgeschlagen"}
     finally{this.busy=false;this.draw()}
   }
@@ -143,7 +144,7 @@ class Editor extends HTMLElement {
     if(this.tab==="rest")return `<p>Bei aktivem Schlafmodus oder Abwesenheit bleiben verwaltete LEDs und Klingelsignale aus. Leere Felder deaktivieren die Bedingung. Bei unbekanntem Zustand bleibt es ruhig.</p><article>${this.entity("sleep","Schlafmodus · aktiv bei on",p.sleep,"input_boolean binary_sensor switch schedule")}${this.entity("home","Anwesend · on oder home",p.home,"binary_sensor input_boolean person device_tracker group")}</article>`
     const info={
       actions:"Tippe auf eine Taste in der Vorschau oder füge eine Geste hinzu. Für reine HA-Steuerung die lokale Button Action in ESPHome auf None stellen.",
-      lights:"Die erste passende Regel je LED zählt. Beispiel: CO2 über 1000 in Rot, darunter Lampenstatus mit Wert on. Für oben und unten zwei Ziele wählen.",
+      lights:"Die erste passende Regel je LED zählt. Beispiel: CO2 über 1000 in Rot, darunter Lampenstatus mit Wert on. Für oben und unten zwei Ziele wählen. Fehlende Seiten oder Einzel-LEDs in ESPHome aktivieren.",
       bells:this.device.speaker?"Verknüpfe denselben Klingelsensor in mehreren Räumen. Zwei Sekunden Sperrzeit pro Schalter.":"Kein RTTTL-Ausgang erkannt. ESPHome-Speaker-Modul und Verbindung prüfen."
     }
     const canAdd=this.tab==="actions"||(this.tab==="lights"?Object.keys(this.device.leds).length:this.device.speaker)

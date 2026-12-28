@@ -2,12 +2,12 @@
 
 Visueller Editor für Sonoff TX Ultimate mit [TX Ultimate Easy](https://github.com/edwardtfn/TX-Ultimate-Easy). Die Home-Assistant-Integration läuft lokal und nutzt bestehende ESPHome-Geräte. Version **0.1.0-beta** für den ersten Gerätetest.
 
-[Über HACS hinzufügen](https://my.home-assistant.io/redirect/hacs_repository/?owner=3115a083&repository=SonoffTxUL-Master&category=integration) · [Integration einrichten](https://my.home-assistant.io/redirect/config_flow_start/?domain=txul_master)
+[Im Home Assistant Marktplatz öffnen](https://my.home-assistant.io/redirect/marketplace_repository/?owner=3115a083&repository=SonoffTxUL-Master&category=integration) · [Integration einrichten](https://my.home-assistant.io/redirect/config_flow_start/?domain=txul_master)
 
 ## Installation
 
 1. ESPHome mit dem Schalter verbinden. Die Integration benötigt einen Schalter, der das Projektmodell `tx_ultimate_easy` oder die entsprechende Firmware-Entität meldet. Sie flasht keine Firmware.
-2. In HACS das benutzerdefinierte Repository `https://github.com/3115a083/SonoffTxUL-Master` als **Integration** hinzufügen. Bei Bedarf Betaversionen anzeigen, herunterladen und Home Assistant neu starten.
+2. Unter **Einstellungen > Marktplatz > Über Link hinzufügen** GitHub verbinden und das benutzerdefinierte Repository `https://github.com/3115a083/SonoffTxUL-Master` als **Integration** hinzufügen. Auf älteren Systemen HACS nutzen. Bei Bedarf Betaversionen anzeigen, herunterladen und Home Assistant neu starten.
 3. Unter **Einstellungen > Geräte & Dienste > Integration hinzufügen** nach **TX Ultimate Master** suchen. Als Administrator **TX Ultimate** in der Seitenleiste öffnen.
 4. Den erkannten Schalter auswählen, eine Taste antippen, Aktion und Ziel wählen und speichern. Die Vorschau schaltet keine Geräte. Beim Speichern werden die Statuslichter sofort abgeglichen.
 5. Die Geste am Schalter ausführen und über **Neu laden** die letzte empfangene Geste prüfen. Vorher den Entwurf speichern.
