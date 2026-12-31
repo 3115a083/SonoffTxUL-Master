@@ -29,8 +29,11 @@ class Editor extends HTMLElement {
     this.h=value
     if(!this.started){this.started=true;this.prepare()}
     else if(this.profile && !this.frame && this.isConnected){
-      for(const el of this.root.querySelectorAll("ha-selector"))el.hass=value
-      this.frame=requestAnimationFrame(()=>{this.frame=null;this.preview()})
+      this.frame=requestAnimationFrame(()=>{
+        this.frame=null
+        for(const el of this.root.querySelectorAll("ha-selector"))el.hass=this.h
+        this.preview()
+      })
     }
   }
   disconnectedCallback(){
@@ -40,6 +43,7 @@ class Editor extends HTMLElement {
   async load(){
     if(this.busy)return
     this.busy=true
+    if(this.profile)this.draw()
     try{
       this.data=await this.h.callWS({type:"txul_master/read"})
       this.choose((this.data.devices[this.key]||this.data.profiles[this.key]?this.key:null)||Object.keys(this.data.devices)[0]||Object.keys(this.data.profiles)[0],true)
@@ -55,7 +59,7 @@ class Editor extends HTMLElement {
     this.dirty=false
     this.note=""
     this.error=""
-    this.draw()
+    if(!this.busy)this.draw()
   }
   get device(){return this.data?.devices[this.key]}
   get states(){return this.h.states}
@@ -111,7 +115,6 @@ class Editor extends HTMLElement {
     if(op==="tab"){this.sample=null;this.tab=n;this.draw();return}
     if(op==="save"||op==="reset"){this.save(op==="reset");return}
     if(op==="add"){
-      if(n)this.tab="actions"
       const item={
         actions:{gesture:this.gesture,action:"toggle",targets:[""],step:15},
         lights:{source:"",op:"is",value:"on",targets:[""],color:"#29c6aa",level:35},
@@ -154,7 +157,7 @@ class Editor extends HTMLElement {
     for(const host of this.root.querySelectorAll("[data-slot]")){
       const {key,label,v,selector}=this.inputs[+host.dataset.slot]
       const el=document.createElement("ha-selector")
-      Object.assign(el,{selector,label,hass:this.h,narrow:this.clientWidth<850,value:structuredClone(v),disabled:this.busy,name:key})
+      Object.assign(el,{selector,label,hass:this.h,narrow:this.clientWidth<850,value:structuredClone(v),disabled:this.busy,required:!["sleep","home","sequence"].includes(key),name:key})
       el.dataset.key=key
       el.addEventListener("value-changed",event=>{
         event.stopPropagation()
@@ -248,6 +251,7 @@ class Editor extends HTMLElement {
     ${!this.native?"<p>Home-Assistant-Editor nicht geladen. Öffne einmal Einstellungen, Automationen und lade die Seite neu.</p>":this.tab==="actions"?this.actions():this.content()}</section></div>`:`<p>${this.busy?"Lade Geräte …":"Kein Schalter gefunden. TX Ultimate Easy über ESPHome hinzufügen und neu laden."}</p>`}
     </fieldset></main>`
     this.root.querySelector("ha-menu-button").hass=this.h
+    if(this.error)this.scrollTop=0
     this.root.querySelector("[data-cmd=save]").disabled=!this.dirty||this.busy||!present
     this.mount()
     this.counts()

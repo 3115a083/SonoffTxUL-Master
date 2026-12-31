@@ -64,3 +64,16 @@ class Tests(unittest.TestCase):
     def test_threshold(self):
         self.p["lights"][0]["value"] = "NaN"
         self.assertRaises(ValueError, self.validate)
+
+    def test_existing_profile_does_not_need_sequences(self):
+        self.assertNotIn("sequences", self.p)
+        self.validate()
+
+    def test_sequences_require_known_gesture(self):
+        self.p["sequences"] = {"absent": [{"delay": 1}]}
+        self.assertRaises(ValueError, self.validate)
+
+    def test_sequence_types(self):
+        for invalid in ("text", [], ["text"], [{}] * 65):
+            self.p["sequences"] = {"left": invalid}
+            self.assertRaises(ValueError, self.validate)

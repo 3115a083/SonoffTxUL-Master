@@ -25,12 +25,17 @@ with sync_playwright() as pw:
                      client_id=client, code=result.json()["auth_code"])).json()
     token.update(hassUrl=url, clientId=client, expires=int((time.time()+1500)*1000))
     headers = {"Authorization": "Bearer " + token["access_token"]}
-    for step, data in [("core_config", {}), ("integration", dict(client_id=client, redirect_uri=client))]:
+    for step, data in [("core_config", {}), ("analytics", {}), ("integration", dict(client_id=client, redirect_uri=client))]:
+        if any(s["step"] == step and s["done"] for s in api.get(url + "/api/onboarding").json()):
+            continue
         result = api.post(url+"/api/onboarding/"+step, data=data, headers=headers)
         assert result.ok, (step, result.status)
     import json
     page.add_init_script("localStorage.setItem('hassTokens', JSON.stringify("+json.dumps(token)+"))")
-    page.goto(url+"/")
+    api.post(url+"/api/states/light.tx_test",headers=headers,data={"state":"on","attributes":{"friendly_name":"Tx Test Lamp"}})
+    page.goto(url+"/config")
+    page.wait_for_timeout(3000)
+    print("Page",page.evaluate("location.pathname"), page.title(), page.evaluate("Array.from(document.body.children,e=>e.tagName)"))
     page.wait_for_function("() => !!document.querySelector('home-assistant')?.hass?.states")
     page.wait_for_function("() => !!customElements.get('partial-panel-resolver')")
     page.add_script_tag(content=Path("custom_components/txul_master/www/editor.js").read_text(), type="module")
@@ -49,5 +54,10 @@ with sync_playwright() as pw:
     selector.wait_for(timeout=10000)
     assert selector.evaluate("el=>el.getBoundingClientRect().width>100")
     assert page.locator("txul-editor").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    selector.locator("ha-picker-field").click(timeout=6000)
+    search = page.locator("ha-picker-combo-box input:visible").first
+    search.fill("Tx Test Lamp", timeout=6000)
+    page.get_by_text("Tx Test Lamp",exact=True).first.click(timeout=6000)
+    assert page.locator("txul-editor").evaluate("el=>el.profile.actions[0].targets[0]")=="light.tx_test"
     print("Native action editor and entity picker rendered")
     browser.close()
