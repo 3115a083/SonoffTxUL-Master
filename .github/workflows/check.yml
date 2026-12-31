@@ -18,6 +18,15 @@ jobs:
           grep -q '<output>PASS</output>' /tmp/dom.html || { head -c 1300 /tmp/dom.html; exit 1; }
       - if: ${{ !cancelled() }}
         run: docker run --rm -v "$PWD:/repo:ro" --entrypoint python ghcr.io/home-assistant/home-assistant:stable /repo/tests/smoke.py
+      - name: Exercise native HA frontend
+        run: |
+          python3 -m venv /tmp/tx-test
+          /tmp/tx-test/bin/pip install -q playwright==1.56.0
+          mkdir /tmp/tx-config
+          printf 'frontend:\nonboarding:\nconfig:\nhttp:\n' > /tmp/tx-config/configuration.yaml
+          docker run -d --rm --name tx-test -p 127.0.0.1:8123:8123 -v /tmp/tx-config:/config ghcr.io/home-assistant/home-assistant:stable
+          trap 'docker stop tx-test' EXIT
+          /tmp/tx-test/bin/python tests/frontend.py
   release:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == '3115a083/SonoffTxUL-Master'
