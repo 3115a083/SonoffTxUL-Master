@@ -17,7 +17,7 @@ class Editor extends HTMLElement {
       const b=event.target.closest("[data-cmd]")
       if(b&&!this.busy)this.command(b.dataset.cmd)
     })
-    this.root.addEventListener("input",event=>this.input(event.target))
+    this.root.addEventListener("input",event=>{if(event.target.matches("input,select"))this.input(event.target)})
     this.root.addEventListener("change",event=>{
       const el=event.target
       if(el.id==="devices")this.choose(el.value)
@@ -27,10 +27,13 @@ class Editor extends HTMLElement {
   }
   set hass(value){
     this.h=value
-    if(!this.started){this.started=true;this.load()}
+    if(!this.started){this.started=true;this.prepare()}
     else if(this.profile && !this.frame && this.isConnected){
-      if(!this.profile.lights.length&&!this.profile.home&&!this.profile.sleep)return
-      this.frame=requestAnimationFrame(()=>{this.frame=null;this.preview()})
+      this.frame=requestAnimationFrame(()=>{
+        this.frame=null
+        for(const el of this.root.querySelectorAll("ha-selector"))el.hass=this.h
+        this.preview()
+      })
     }
   }
   disconnectedCallback(){
@@ -40,6 +43,7 @@ class Editor extends HTMLElement {
   async load(){
     if(this.busy)return
     this.busy=true
+    if(this.profile)this.draw()
     try{
       this.data=await this.h.callWS({type:"txul_master/read"})
       this.choose((this.data.devices[this.key]||this.data.profiles[this.key]?this.key:null)||Object.keys(this.data.devices)[0]||Object.keys(this.data.profiles)[0],true)
@@ -49,11 +53,13 @@ class Editor extends HTMLElement {
   choose(key,force=false){
     if(!force&&this.dirty&&!confirm("Ungespeicherte Änderungen verwerfen?")){this.draw();return}
     this.key=key
+    this.chosen=this.selected=this.sample=null
     this.profile=structuredClone(this.data.profiles[key]||empty())
+    this.profile.sequences??={}
     this.dirty=false
     this.note=""
     this.error=""
-    this.draw()
+    if(!this.busy)this.draw()
   }
   get device(){return this.data?.devices[this.key]}
   get states(){return this.h.states}
@@ -87,6 +93,7 @@ class Editor extends HTMLElement {
     if(key.startsWith("target"))row.targets[Number(key.slice(6))]=el.value
     else row[key]=el.value
     this.mark()
+    this.preview()
   }
   command(cmd){
     const [op,n,k]=cmd.split("/")
@@ -94,16 +101,27 @@ class Editor extends HTMLElement {
       if(!this.dirty||confirm("Entwurf verwerfen und neu laden?"))this.load()
       return
     }
-    if(op==="tab"){this.tab=n;this.draw();return}
+    if(op==="pick"){
+      this.selected=this.selected===n?null:n
+      this.chosen=this.selected?this.selected+":click":null
+      this.tab="actions"
+      this.draw()
+      this.root.querySelector('[data-cmd="pick/'+n+'"]')?.focus({preventScroll:true})
+      return
+    }
+    if(op==="gesture"){this.chosen=n;this.draw();return}
+    if(op==="sample"){this.sample=this.sample===+n?null:+n;this.draw();return}
+    if(op==="delete"||op==="raise")this.sample=null
+    if(op==="tab"){this.sample=null;this.tab=n;this.draw();return}
     if(op==="save"||op==="reset"){this.save(op==="reset");return}
     if(op==="add"){
-      if(n)this.tab="actions"
       const item={
-        actions:{gesture:n||this.device.gestures[0],action:"toggle",targets:[""],step:15},
+        actions:{gesture:this.gesture,action:"toggle",targets:[""],step:15},
         lights:{source:"",op:"is",value:"on",targets:[""],color:"#29c6aa",level:35},
         bells:{source:"",tone:"double"}
       }[this.tab]
       this.profile[this.tab].push(item)
+      if(this.tab==="lights")this.sample=this.profile.lights.length-1
     }
     const list=this.profile[this.tab]
     if(op==="delete")list.splice(+n,1)
@@ -112,43 +130,75 @@ class Editor extends HTMLElement {
     if(op==="raise"&&+n>0)list.splice(n-1,0,...list.splice(+n,1))
     this.mark()
     this.draw()
-    if(op==="add")this.root.querySelector("article:last-of-type")?.scrollIntoView({block:"nearest"})
+    if(op==="add")[...this.root.querySelectorAll("article[data-index]")].at(-1)?.scrollIntoView({block:"nearest"})
   }
-  entity(key,label,v,domains){
-    const id="list"+this.lists.size
-    if(!this.lists.has(domains)){
-      const allowed=new Set(domains.split(" "))
-      this.lists.set(domains,{id,content:`<datalist id="${id}">${Object.entries(this.states).filter(([e])=>allowed.has(e.split(".")[0])).map(([e,s])=>`<option value="${html(e)}">${html(s.attributes.friendly_name||e)}</option>`).join("")}</datalist>`})
+
+  async prepare(){
+    try{
+      if(!customElements.get("ha-selector")){
+        const resolver=document.createElement("partial-panel-resolver")
+        const config={component_name:"config",url_path:"config"}
+        await resolver._getRoutes({config}).routes.config.load()
+        const panel=document.createElement("ha-panel-config")
+        await panel.routerOptions.routes.automation.load()
+      }
+      this.native=!!customElements.get("ha-selector")
+    }catch{this.native=false}
+    await this.load()
+  }
+  get gesture(){
+    return this.chosen||this.device?.gestures.find(g=>!g.includes(":"))
+  }
+  entity(key,label,v,domains,include){
+    const idx=this.inputs.push({key,label,v,selector:{entity:{filter:[{domain:domains.split(" ")}],...(include?{include_entities:include}:{})}}})-1
+    return `<div class="picker" data-slot="${idx}"></div>`
+  }
+  mount(){
+    for(const host of this.root.querySelectorAll("[data-slot]")){
+      const {key,label,v,selector}=this.inputs[+host.dataset.slot]
+      const el=document.createElement("ha-selector")
+      Object.assign(el,{selector,label,hass:this.h,narrow:this.clientWidth<850,value:structuredClone(v),disabled:this.busy,required:!["sleep","home","sequence"].includes(key),name:key})
+      el.dataset.key=key
+      el.addEventListener("value-changed",event=>{
+        event.stopPropagation()
+        if(this.busy||!host.isConnected)return
+        const value=event.detail.value
+        if(key==="sequence"){
+          if(!Array.isArray(value))return
+          const seq=this.profile.sequences
+          if(JSON.stringify(seq[this.gesture]||[])===JSON.stringify(value))return
+          if(value.length)seq[this.gesture]=structuredClone(value)
+          else delete seq[this.gesture]
+          el.value=value
+          this.mark()
+          this.counts()
+          this.preview()
+        }else{
+          if(value!=null&&typeof value!=="string")return
+          el.value=value||""
+          this.input(el)
+        }
+      })
+      host.append(el)
     }
-    return `<label>${label}<input autocomplete="off" placeholder="Entität suchen" list="${this.lists.get(domains).id}" data-key="${key}" value="${html(v)}"></label>`
   }
-  targets(row,i){
-    return row.targets.map((v,j)=>`<div class="line">${this.tab==="lights"?select("target"+j,"LED",{"":"Ausgang wählen",...this.device.leds},v):this.entity("target"+j,"Ziel",v,this.data.domains[row.action])}${row.targets.length>1?button("minus/"+i+"/"+j,"Entfernen"):""}</div>`).join("")+button("target/"+i,"+ Weiteres Ziel","link")
-  }
-  card(row,i){
-    let body=""
-    if(this.tab==="actions"){
-      const gestures=Object.fromEntries(this.device.gestures.map(g=>[g,title(g)]))
-      body=`<div class="grid">${select("gesture","Geste",gestures,row.gesture)}${select("action","Aktion",verbs,row.action)}</div>`+
-        (["up","down"].includes(row.action)?field("step","Schritt in %",row.step,"number"):"")+this.targets(row,i)
-    }else if(this.tab==="lights"){
-      body=this.entity("source","Signalquelle",row.source,"light switch sensor binary_sensor input_boolean input_number person cover fan media_player schedule group device_tracker")+
-        `<div class="grid">${select("op","Bedingung",{is:"Ist gleich",gt:"Über",lt:"Unter"},row.op)}${field("value","Wert",row.value)}${field("color","Farbe",row.color,"color")}${field("level","Helligkeit in %",row.level,"number")}</div>`+this.targets(row,i)
-    }else{
-      body=this.entity("source","Klingel · Signal oder Ereignis",row.source,"binary_sensor input_boolean event")+select("tone","Signalton",{short:"Kurz",double:"Zweiklang",soft:"Einzelton"},row.tone)
+  counts(){
+    for(const chip of this.root.querySelectorAll("[data-gesture]")){
+      const code=chip.dataset.gesture
+      const count=this.profile.actions.filter(a=>a.gesture===code).length+(this.profile.sequences[code]?.length||0)
+      chip.querySelector("span").textContent=count||""
     }
-    return `<article data-index="${i}"><div class="line"><strong>${tabs[this.tab]} ${i+1}</strong>${i&&this.tab==="lights"?button("raise/"+i,"Nach oben"):""}${button("delete/"+i,"Löschen","danger")}</div>${body}</article>`
   }
-  content(){
-    const p=this.profile
-    if(this.tab==="rest")return `<p>Bei aktivem Schlafmodus oder Abwesenheit bleiben verwaltete LEDs und Klingelsignale aus. Leere Felder deaktivieren die Bedingung. Bei unbekanntem Zustand bleibt es ruhig.</p><article>${this.entity("sleep","Schlafmodus · aktiv bei on",p.sleep,"input_boolean binary_sensor switch schedule")}${this.entity("home","Anwesend · on oder home",p.home,"binary_sensor input_boolean person device_tracker group")}</article>`
-    const info={
-      actions:"Tippe auf eine Taste in der Vorschau oder füge eine Geste hinzu. Für reine HA-Steuerung die lokale Button Action in ESPHome auf None stellen.",
-      lights:"Die erste passende Regel je LED zählt. Beispiel: CO2 über 1000 in Rot, darunter Lampenstatus mit Wert on. Für oben und unten zwei Ziele wählen. Fehlende Seiten oder Einzel-LEDs in ESPHome aktivieren.",
-      bells:this.device.speaker?"Verknüpfe denselben Klingelsensor in mehreren Räumen. Zwei Sekunden Sperrzeit pro Schalter.":"Kein RTTTL-Ausgang erkannt. ESPHome-Speaker-Modul und Verbindung prüfen."
-    }
-    const canAdd=this.tab==="actions"||(this.tab==="lights"?Object.keys(this.device.leds).length:this.device.speaker)
-    return `<p>${info[this.tab]}</p>`+p[this.tab].map((r,i)=>this.card(r,i)).join("")+(canAdd?button("add","+ "+({lights:"Lichtregel",bells:"Klingel",actions:"Geste"}[this.tab]),"add"):this.tab==="lights"?"Keine Lichtausgänge verfügbar.":"")
+  actions(){
+    const code=this.gesture
+    const gestures=this.device.gestures.filter(g=>this.selected?g.startsWith(this.selected+":"):!g.includes(":"))
+    const chips=gestures.map(g=>`<button data-gesture="${html(g)}" data-cmd="gesture/${html(g)}" aria-pressed="${code===g}">${html(labels[g.split(":").pop()])}<span></span></button>`).join("")
+    const quick=this.profile.actions.map((r,i)=>r.gesture===code?this.card(r,i):"").join("")
+    const seq=this.profile.sequences[code]||[]
+    const idx=this.inputs.push({key:"sequence",label:"",v:seq,selector:{action:{optionsInSidebar:false}}})-1
+    return `<h2>${this.selected?"Taste "+this.selected:"Flächengesten"}</h2><div class="chips">${chips}</div>
+    ${quick}${button("add","+ Kurzbefehl","add")}
+    <article class="sequence"><h3>Home Assistant</h3><div class="picker" data-slot="${idx}"></div></article>`
   }
   preview(){
     const host=this.root.querySelector("#preview")
@@ -157,50 +207,101 @@ class Editor extends HTMLElement {
     const state=e=>this.states[e]?.state
     const muted=(p.sleep&&state(p.sleep)!=="off")||(p.home&&!["home","on"].includes(state(p.home)))
     const colors=new Map()
-    if(!muted)for(const r of p.lights){
+    const sample=this.tab==="lights"?this.sample:null
+    for(const [i,r] of p.lights.entries()){
+      if(sample!=null?i!==sample:muted)continue
       const v=state(r.source)
-      if(!v||["unavailable","unknown"].includes(v)||!/^#[0-9a-f]{6}$/i.test(r.color))continue
-      if(r.op==="is"?v===r.value:r.value.trim()!==""&&(r.op==="gt"?+v>+r.value:+v<+r.value)){
-        for(const e of r.targets)if(e&&!colors.has(e))colors.set(e,r.color)
-      }
+      if(!/^#[0-9a-f]{6}$/i.test(r.color))continue
+      if(sample==null&&(!v||["unavailable","unknown"].includes(v)||
+        !(r.op==="is"?v===r.value:r.value.trim()!==""&&(r.op==="gt"?+v>+r.value:+v<+r.value))))continue
+      const level=Math.min(100,Math.max(1,Number(r.level)||1))
+      for(const e of r.targets)if(e&&!colors.has(e))colors.set(e,{color:r.color,level})
     }
-    const edges=["top","right","bottom","left"].map(edge=>[...colors].find(([e])=>new RegExp(edge+"|all","i").test(this.device.leds[e]))?.[1]||"#ffffff26")
-    const keys=this.device.gestures.filter(g=>g.endsWith(":click"))
-    const body=`<div class="plate" style="border-color:${edges.join(" ")}">${keys.map(g=>button("add/"+g,g[0],p.actions.some(a=>a.gesture.startsWith(g[0]+":"))?"bound":"")).join("")}</div><b>${muted?"Ruhe aktiv":"Vorschau"}</b><div>${[...colors].map(([e,c])=>`<span><i style="background:${c}"></i>${html(this.device.leds[e])}</span>`).join("")}</div><small>Zuletzt beim Laden · ${html(title(this.data.last[this.key])||"Keine Geste")}</small>`
-    if(this.previous!==body||!host.firstChild){host.innerHTML=body;this.previous=body}
+    const edgeColors=["top","right","bottom","left"].map(edge=>{
+      const hit=[...colors].find(([e])=>new RegExp("\\b("+edge+"|all)\\b","i").test(this.device.leds[e]))?.[1]
+      return hit?`color-mix(in srgb, ${hit.color} ${hit.level}%, #152130)`:"#415364"
+    })
+    const keys=this.device.gestures.filter(g=>g.endsWith(":click")).map(g=>g[0])
+    const body=`<div class="plate" style="border-color:${edgeColors.join(" ")}">${keys.map(key=>{
+      const rows=p.actions.filter(a=>a.gesture.startsWith(key+":"))
+      const bound=rows.length||Object.keys(p.sequences).some(g=>g.startsWith(key+":"))
+      const ids=[...new Set(rows.flatMap(r=>r.targets).filter(Boolean))]
+      const on=ids.some(e=>["on","playing","open"].includes(state(e)))
+      return `<button aria-label="Taste ${key}" aria-pressed="${key===this.selected}" data-cmd="pick/${key}" class="${on?"on":bound?"bound":""}">${key}</button>`
+    }).join("")}</div><b>${sample!=null?"Vorschau · Regel "+(sample+1):muted?"Ruhe aktiv":this.selected?"Taste "+this.selected:"Live-Vorschau"}</b>
+    <div>${[...colors].map(([e,c])=>`<span><i style="background:${c.color}"></i>${html(this.device.leds[e])} · ${c.level} %</span>`).join("")}</div>
+    ${this.tab==="actions"?`<small>${this.selected?html(title(this.gesture)):"Taste zum Bearbeiten auswählen"}</small>`:""}`
+    if(this.previous!==body||!host.firstChild){
+      const focus=this.root.activeElement?.dataset.cmd
+      host.innerHTML=body
+      this.previous=body
+      if(focus?.startsWith("pick/"))host.querySelector(`[data-cmd="${focus}"]`)?.focus({preventScroll:true})
+    }
   }
   draw(){
-    this.lists=new Map()
+    this.inputs=[]
     const choices=Object.fromEntries(Object.keys(this.data?.profiles||{}).map(k=>[k,"Nicht gefunden · "+k.slice(0,8)]))
     for(const [id,d] of Object.entries(this.data?.devices||{}))choices[id]=d.name
     const present=!!this.device
-    this.root.innerHTML=`<style>${css}</style><header><ha-menu-button></ha-menu-button><h1>TX Ultimate</h1>${button("refresh","Neu laden")}</header>
-    <main><fieldset ${this.busy?"disabled":""}><div class="line"><label>Schalter<select id="devices">${options(choices,this.key)}</select></label>${this.key?button("reset","Zurücksetzen","danger"):""}</div>
-    ${present?`<div class="layout"><aside id="preview"></aside><section><nav>${Object.entries(tabs).map(([k,v])=>button("tab/"+k,v,k===this.tab?"active":"")).join("")}</nav>${this.content()}</section></div>`:`<p>${this.busy?"Lade Geräte …":"Kein passender Schalter gefunden. TX Ultimate Easy über ESPHome hinzufügen und neu laden."}</p>`}
-    ${[...this.lists.values()].map(l=>l.content).join("")}</fieldset>
-    <footer><span role="status" id="note">${html(this.error||this.note||(this.dirty?"Ungespeichert":""))}</span>${present?button("save","Speichern","primary"):""}</footer></main>`
+    const icon=(id,name,label)=>`<button class="tool" data-cmd="${id}" title="${label}" aria-label="${label}"><ha-icon icon="mdi:${name}"></ha-icon></button>`
+    this.root.innerHTML=`<style>${css}</style><header><ha-menu-button></ha-menu-button><h1>TxMaster</h1>${icon("refresh","refresh","Neu laden")}${icon("save","content-save-outline","Speichern")}</header>
+    <main><fieldset ${this.busy?"disabled":""}><div class="line"><select aria-label="Gerät" id="devices">${options(choices,this.key)}</select>${this.key?icon("reset","restore","Belegungen zurücksetzen"):""}</div>
+    <div role="status" id="note">${html(this.error||this.note||(this.dirty?"Ungespeichert":""))}</div>
+    ${present?`<div class="layout"><aside id="preview"></aside><section><nav>${Object.entries(tabs).map(([k,v])=>button("tab/"+k,v,k===this.tab?"active":"")).join("")}</nav>
+    ${!this.native?"<p>Home-Assistant-Editor nicht geladen. Öffne einmal Einstellungen, Automationen und lade die Seite neu.</p>":this.tab==="actions"?this.actions():this.content()}</section></div>`:`<p>${this.busy?"Lade Geräte …":"Kein Schalter gefunden. TX Ultimate Easy über ESPHome hinzufügen und neu laden."}</p>`}
+    </fieldset></main>`
     this.root.querySelector("ha-menu-button").hass=this.h
-    const save=this.root.querySelector("[data-cmd=save]")
-    if(save)save.disabled=!this.dirty||this.busy
+    if(this.error)this.scrollTop=0
+    this.root.querySelector("[data-cmd=save]").disabled=!this.dirty||this.busy||!present
+    this.mount()
+    this.counts()
     this.preview()
   }
+  targets(row,i){
+    return row.targets.map((v,j)=>`<div class="line">${this.tab==="lights"?this.entity("target"+j,"LED",v,"light",Object.keys(this.device.leds)):this.entity("target"+j,"Ziel",v,this.data.domains[row.action])}${row.targets.length>1?button("minus/"+i+"/"+j,"Entfernen"):""}</div>`).join("")+button("target/"+i,"+ Weiteres Ziel","link")
+  }
+  card(row,i){
+    let body=""
+    if(this.tab==="actions"){
+      body=select("action","Aktion",verbs,row.action)+
+        (["up","down"].includes(row.action)?field("step","Schritt in %",row.step,"number"):"")+this.targets(row,i)
+    }else if(this.tab==="lights"){
+      body=this.entity("source","Signalquelle",row.source,"light switch sensor binary_sensor input_boolean input_number person cover fan media_player schedule group device_tracker")+
+        `<div class="grid">${select("op","Bedingung",{is:"Ist gleich",gt:"Über",lt:"Unter"},row.op)}${field("value","Wert",row.value)}${field("color","Farbe",row.color,"color")}${field("level","Helligkeit in %",row.level,"number")}</div>`+this.targets(row,i)
+    }else{
+      body=this.entity("source","Klingel · Signal oder Ereignis",row.source,"binary_sensor input_boolean event")+select("tone","Signalton",{short:"Kurz",double:"Zweiklang",soft:"Einzelton"},row.tone)
+    }
+    return `<article data-index="${i}"><div class="line"><strong>${this.tab==="actions"?"Kurzbefehl":tabs[this.tab]+" "+(i+1)}</strong>${this.tab==="lights"?button("sample/"+i,this.sample===i?"Live anzeigen":"Vorschau","link"):""}${i&&this.tab==="lights"?button("raise/"+i,"Nach oben"):""}${button("delete/"+i,"Löschen","danger")}</div>${body}</article>`
+  }
+  content(){
+    const p=this.profile
+    if(this.tab==="rest")return `<p>Bei aktivem Schlafmodus oder Abwesenheit bleiben verwaltete LEDs und Klingelsignale aus. Leere Felder deaktivieren die Bedingung. Bei unbekanntem Zustand bleibt es ruhig.</p><article>${this.entity("sleep","Schlafmodus · aktiv bei on",p.sleep,"input_boolean binary_sensor switch schedule")}${this.entity("home","Anwesend · on oder home",p.home,"binary_sensor input_boolean person device_tracker group")}</article>`
+    const info={
+      lights:"Die erste passende Regel je LED zählt. Beispiel: CO2 über 1000 in Rot, darunter Lampenstatus mit Wert on. Für oben und unten zwei Ziele wählen. Fehlende Seiten oder Einzel-LEDs in ESPHome aktivieren.",
+      bells:this.device.speaker?"Verknüpfe denselben Klingelsensor in mehreren Räumen. Zwei Sekunden Sperrzeit pro Schalter.":"Kein RTTTL-Ausgang erkannt. ESPHome-Speaker-Modul und Verbindung prüfen."
+    }
+    const canAdd=this.tab==="actions"||(this.tab==="lights"?Object.keys(this.device.leds).length:this.device.speaker)
+    return `<p>${info[this.tab]}</p>`+p[this.tab].map((r,i)=>this.card(r,i)).join("")+(canAdd?button("add","+ "+({lights:"Lichtregel",bells:"Klingel",actions:"Geste"}[this.tab]),"add"):this.tab==="lights"?"Keine Lichtausgänge verfügbar.":"")
+  }
 }
-
 const css=`
 :host{display:block;height:100%;overflow:auto;color:var(--primary-text-color,#202a35);background:var(--primary-background-color,#f3f6fa);font:15px/1.5 var(--paper-font-body1_-_font-family,system-ui);--accent:var(--primary-color,#007a80);--surface:var(--card-background-color,#fff);--line:var(--divider-color,#d7dfe7)}
 *{box-sizing:border-box}
-header,footer,.line,nav{display:flex;align-items:center;gap:12px}
-header{height:60px;background:var(--surface);padding:0 18px;border-bottom:1px solid var(--line)}
+header,.line,nav{display:flex;align-items:center;gap:12px}
+header{position:sticky;top:0;z-index:3;height:60px;background:var(--surface);padding:0 18px;border-bottom:1px solid var(--line)}
 h1{font-size:20px;margin:0}h1,strong,label,.line>select,#note{flex:1}
 main{max-width:1080px;padding:24px;margin:auto}
 fieldset{margin:0;padding:0;min-width:0;border:0}
 .layout{display:grid;grid-template-columns:32% minmax(0,1fr);gap:30px;margin:24px 0}
-aside{text-align:center;background:radial-gradient(ellipse at 50% 30%,#314657,#121e2c);color:#e6f4ff;border-radius:22px;padding:30px 12px;align-self:start;position:sticky;top:14px}
-.plate{display:flex;align-items:stretch;width:78%;aspect-ratio:1;margin:8% auto 13%;border:5px solid;border-radius:17px;background:linear-gradient(140deg,#3b4755,#18232e 65%);box-shadow:0 16px 30px #0006,inset 0 0 0 2px #ffffff18}
-.plate button{flex:1;padding:2px;background:transparent;color:#c5d3df;font-size:15px;position:relative}
-.plate button+button{border-left:1px solid #ffffff14;border-radius:0}
-.plate button:after{content:"";position:absolute;bottom:20%;height:4px;width:32%;left:34%;background:#7f91a5;border-radius:3px}
-.plate .bound:after{background:#54ebcc;box-shadow:0 0 12px #54ebcc}
+aside{text-align:center;background:radial-gradient(ellipse at 50% 30%,#314657,#121e2c);color:#e6f4ff;border-radius:22px;padding:30px 12px;align-self:start;position:sticky;top:76px}
+.plate{display:flex;width:82%;aspect-ratio:1;margin:6% auto 13%;border:5px solid;border-radius:22px;overflow:hidden;isolation:isolate;background:linear-gradient(140deg,#364452,#18232e 65%);box-shadow:0 12px 26px #0005}
+.plate button{flex:1;padding:0;background:transparent;color:#dae5f0;font-size:20px;position:relative;border-radius:0}
+.plate button+button{border-left:1px solid #ffffff24}
+.plate button[aria-pressed=true]{background:#148dca55;color:white;box-shadow:inset 0 -3px #63dafa}
+.plate button:focus-visible{outline-offset:-5px;outline:white solid 2px}
+.plate button:after{content:"";position:absolute;bottom:20%;height:4px;width:32%;left:34%;background:#738398;border-radius:3px}
+.plate .bound:after{background:#a9c8d7}
+.plate .on:after{background:#54ebcc;box-shadow:0 0 12px #54ebcc}
 aside span,small{display:block;font-size:13px;margin:8px;overflow-wrap:anywhere}small{color:#c1d1df}
 i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
 nav{flex-wrap:wrap;gap:4px;padding-bottom:8px;border-bottom:1px solid var(--line)}
@@ -217,10 +318,23 @@ article{border:1px solid var(--line);border-radius:18px;padding:18px;margin:16px
 label{display:block;min-width:0;font-size:13px;font-weight:500;margin:8px 0}
 input,select{display:block;margin-top:5px;font-size:16px;border:1px solid var(--line);width:100%;background:var(--primary-background-color,#f4f6fa)}
 input[type=color]{padding:4px}
-footer{padding:12px;position:sticky;bottom:0;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 4px 20px #0001}
-#note{overflow-wrap:anywhere;font-size:14px}
+#note{overflow-wrap:anywhere;font-size:14px;color:var(--secondary-text-color);margin:4px}
+.tool{background:transparent;padding:8px;min-width:44px;border-radius:50%}
+.tool:not(:disabled):hover,.chips button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.tool[data-cmd=save]:enabled{color:var(--accent)}
+#devices{flex:1;min-width:0;margin:0;background:var(--surface)}
+.picker{flex:1;min-width:0;margin:10px 0}
+ha-selector{display:block;width:100%;min-width:0}
+h2,h3{font-size:17px;margin:18px 0 10px}
+h3{margin-top:0}
+.chips{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:16px}
+.chips button{border-radius:24px;padding:8px 12px}
+.chips span:not(:empty){background:var(--accent);color:var(--text-primary-color,white);margin-left:6px;border-radius:14px;padding:1px 7px}
+section,.layout>*{min-width:0}
+article>.line{flex-wrap:wrap}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@media(max-width:740px){main{padding:12px}.layout{grid-template-columns:1fr;gap:16px;margin-top:12px}aside{position:static;padding:14px}.plate{width:144px;margin:4px auto 12px}nav button{padding:6px 9px}article{padding:12px}.line{gap:6px}}
+@media(max-width:740px){main{padding:12px}.layout{grid-template-columns:1fr;gap:16px;margin-top:12px}aside{position:static;padding:14px}.plate{width:clamp(150px,48vw,216px);margin:4px auto 12px}nav button{padding:6px 9px}article{padding:12px}.line{gap:6px}}
 @media(max-width:430px){.grid{grid-template-columns:1fr}nav button{flex:1 0 40%}}
 `
 if(!customElements.get("txul-editor"))customElements.define("txul-editor",Editor)
+

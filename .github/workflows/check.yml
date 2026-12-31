@@ -18,6 +18,15 @@ jobs:
           grep -q '<output>PASS</output>' /tmp/dom.html || { head -c 1300 /tmp/dom.html; exit 1; }
       - if: ${{ !cancelled() }}
         run: docker run --rm -v "$PWD:/repo:ro" --entrypoint python ghcr.io/home-assistant/home-assistant:stable /repo/tests/smoke.py
+      - name: Exercise native HA frontend
+        run: |
+          python3 -m venv /tmp/tx-test
+          /tmp/tx-test/bin/pip install -q playwright==1.56.0
+          mkdir /tmp/tx-config
+          printf 'frontend:\nonboarding:\nconfig:\nhttp:\n' > /tmp/tx-config/configuration.yaml
+          docker run -d --rm --name tx-test -p 127.0.0.1:8123:8123 -v /tmp/tx-config:/config ghcr.io/home-assistant/home-assistant:stable
+          trap 'docker stop tx-test' EXIT
+          /tmp/tx-test/bin/python tests/frontend.py
   release:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == '3115a083/SonoffTxUL-Master'
@@ -25,14 +34,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Publish tested beta once
+      - name: Publish tested stable release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           repo=3115a083/SonoffTxUL-Master
           version=$(gh api "repos/$repo/contents/custom_components/txul_master/manifest.json?ref=$GITHUB_SHA" --jq .content | base64 -d | jq -r .version)
-          test "$version" = "0.1.0-beta" || exit 0
-          if ! gh release view v0.1.0-beta -R "$repo" >/dev/null 2>&1; then
-            gh release create v0.1.0-beta -R "$repo" --target "$GITHUB_SHA" --prerelease --title "TX Ultimate Master 0.1.0-beta" --notes "Erste HACS-Testversion für TX Ultimate Easy. Einrichtung und Firmwarevoraussetzungen siehe README. Hardwareabnahme offen."
+          test "$version" = "0.2.0" || exit 0
+          if ! gh release view v0.2.0 -R "$repo" >/dev/null 2>&1; then
+            gh release create v0.2.0 -R "$repo" --target "$GITHUB_SHA" --latest --title "TX Ultimate Master 0.2.0" --notes "TxMaster mit nativer Entitätsauswahl, Aktionsfolgen und Live-Vorschau. Bestehende Belegungen bleiben erhalten. Nach dem Update Home Assistant neu starten und die Browserseite neu laden."
           fi

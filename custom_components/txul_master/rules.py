@@ -83,7 +83,13 @@ def validate(p, device, exists):
             entity(item, domains)
         check(len(set(items)) == len(items), "Doppeltes Ziel")
 
-    check(set(p) == {"sleep", "home", "actions", "lights", "bells"})
+    sequences = p.get("sequences", {})
+    check(isinstance(sequences, dict))
+    for code, sequence in sequences.items():
+        check(code in device["gestures"], "Unbekannte Geste")
+        check(isinstance(sequence, list) and 1 <= len(sequence) <= 64
+              and all(isinstance(step, dict) for step in sequence), "Aktionsfolge prüfen")
+    check(set(p) - {"sequences"} == {"sleep", "home", "actions", "lights", "bells"})
     for key in ("actions", "lights", "bells"):
         check(isinstance(p[key], list) and len(p[key]) <= 64)
     if p["sleep"] != "":

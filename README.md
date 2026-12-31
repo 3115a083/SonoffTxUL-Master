@@ -1,16 +1,23 @@
 # TX Ultimate Master
 
-Visueller Editor für Sonoff TX Ultimate mit [TX Ultimate Easy](https://github.com/edwardtfn/TX-Ultimate-Easy). Die Home-Assistant-Integration läuft lokal und nutzt bestehende ESPHome-Geräte. Version **0.1.0-beta** für den ersten Gerätetest.
+Visueller Editor für Sonoff TX Ultimate mit [TX Ultimate Easy](https://github.com/edwardtfn/TX-Ultimate-Easy). Die Home-Assistant-Integration läuft lokal und nutzt bestehende ESPHome-Geräte. Version **0.2.0** mit nativem Home-Assistant-Aktionseditor.
 
 [Im Home Assistant Marktplatz öffnen](https://my.home-assistant.io/redirect/marketplace_repository/?owner=3115a083&repository=SonoffTxUL-Master&category=integration) · [Integration einrichten](https://my.home-assistant.io/redirect/config_flow_start/?domain=txul_master)
 
 ## Installation
 
 1. ESPHome mit dem Schalter verbinden. Die Integration benötigt einen Schalter, der das Projektmodell `tx_ultimate_easy` oder die entsprechende Firmware-Entität meldet. Sie flasht keine Firmware.
-2. Unter **Einstellungen > Marktplatz > Über Link hinzufügen** GitHub verbinden und das benutzerdefinierte Repository `https://github.com/3115a083/SonoffTxUL-Master` als **Integration** hinzufügen. Auf älteren Systemen HACS nutzen. Bei Bedarf Betaversionen anzeigen, herunterladen und Home Assistant neu starten.
-3. Unter **Einstellungen > Geräte & Dienste > Integration hinzufügen** nach **TX Ultimate Master** suchen. Als Administrator **TX Ultimate** in der Seitenleiste öffnen.
-4. Den erkannten Schalter auswählen, eine Taste antippen, Aktion und Ziel wählen und speichern. Die Vorschau schaltet keine Geräte. Beim Speichern werden die Statuslichter sofort abgeglichen.
-5. Die Geste am Schalter ausführen und über **Neu laden** die letzte empfangene Geste prüfen. Vorher den Entwurf speichern.
+2. Unter **Einstellungen > Marktplatz > Über Link hinzufügen** GitHub verbinden und das benutzerdefinierte Repository `https://github.com/3115a083/SonoffTxUL-Master` als **Integration** hinzufügen. Auf älteren Systemen HACS nutzen. Die stabile Version herunterladen und Home Assistant neu starten.
+3. Unter **Einstellungen > Geräte & Dienste > Integration hinzufügen** nach **TX Ultimate Master** suchen. Als Administrator **TxMaster** in der Seitenleiste öffnen.
+4. Den erkannten Schalter auswählen, eine Taste antippen und die Geste auswählen. Ein zweiter Tipp auf dieselbe Taste zeigt wieder die Flächengesten. Erst **+ Kurzbefehl** oder **Aktion hinzufügen** legt eine Belegung an. Oben rechts über das Diskettensymbol speichern. Die Vorschau schaltet keine Geräte. Beim Speichern werden die Statuslichter sofort abgeglichen.
+5. Die Geste am Schalter ausführen und das Ziel prüfen. Das Pfeilsymbol lädt Geräte und gespeicherte Profile neu.
+
+## Editor
+
+- **Kurzbefehl** bietet einfache Schalt- und Dimmaktionen. Die Entitätsauswahl filtert nach passenden Gerätetypen. Vorhandene Belegungen aus 0.1.0-beta bleiben erhalten.
+- **Home Assistant** öffnet die native Aktionsfolge der Geste mit Wenn-dann, Szenen, Geräteaktionen und Bereichszielen, soweit die jeweilige Aktion diese unterstützt. Gruppen sind als passende Gruppenentität wählbar. Pro Geste läuft höchstens eine Instanz der Folge. Kurzbefehle starten unabhängig davon. Für eine feste Reihenfolge alle Schritte in die Folge legen. Beim Speichern wird eine laufende Folge des bearbeiteten Geräts gestoppt.
+- **Vorschau** markiert die gewählte Taste blau. Der kleine Balken wird grün, wenn ein direktes Kurzbefehlziel eingeschaltet, geöffnet oder in Wiedergabe ist. Ziele aus bedingten Aktionsfolgen werden nicht vorausberechnet. Im Tab **Statuslicht** zeigt **Vorschau** die ausgewählte Regel unabhängig vom Sensorwert. **Live anzeigen** berücksichtigt Prioritäten und Ruhebedingungen.
+- Die Oberfläche verwendet die mit Home Assistant ausgelieferten Editoren. Nach dem Update Home Assistant neu starten und bereits geöffnete Browserseiten einmal vollständig neu laden.
 
 ## Beispiele
 

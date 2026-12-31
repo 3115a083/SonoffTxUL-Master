@@ -1,5 +1,7 @@
 """Local event-driven TX Ultimate editor."""
 import asyncio
+from copy import deepcopy
+import json
 import logging
 from pathlib import Path
 import re
@@ -10,6 +12,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import config_validation as cv, script
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .rules import ACTIONS, TONES, UNKNOWN, check, gesture, lighting, quiet, validate
@@ -58,6 +61,22 @@ def devices(hass):
     return result
 
 
+async def compile_sequences(hass, profile):
+    """Keep JSON drafts separate from HA's compiled templates and conditions."""
+    sequences = profile.get("sequences", {})
+    check(len(json.dumps(sequences)) <= 262144, "Aktionsfolge zu groß")
+    result = {}
+    for code, steps in sequences.items():
+        try:
+            actions = cv.SCRIPT_SCHEMA(deepcopy(steps))
+            validated = await script.async_validate_actions_config(hass, actions)
+            result[code] = script.Script(hass, validated, f"TxMaster {code}", DOMAIN,
+                                         script_mode="single")
+        except Exception as err:
+            raise ValueError(f"{code} · Home Assistant konnte die Aktionen nicht prüfen") from err
+    return result
+
+
 class Runtime:
     def __init__(self, hass, entry):
         self.hass = hass
@@ -70,6 +89,7 @@ class Runtime:
         self.task = None
         self.dirty = False
         self.pending = set()
+        self.scripts = {}
 
     def state(self, entity):
         value = self.hass.states.get(entity)
@@ -172,6 +192,10 @@ class Runtime:
             return
         if key in self.profiles or key in self.last or key in devices(self.hass):
             self.last[key] = code
+        sequence = self.scripts.get(key, {}).get(code)
+        if sequence and not sequence.is_running:
+            self.entry.async_create_background_task(
+                self.hass, sequence.async_run(context=event.context), "TxMaster sequence")
         for row in self.profiles.get(key, {}).get("actions", []):
             if row["gesture"] != code:
                 continue
@@ -201,8 +225,12 @@ def read(hass, connection, msg):
 
 @ws.websocket_command({"type": DOMAIN + "/save", "device": str, "revision": int, "profile": dict})
 @ws.require_admin
-@callback
-def save(hass, connection, msg):
+@ws.async_response
+async def save(hass, connection, msg):
+    await save_profile(hass, connection, msg)
+
+
+async def save_profile(hass, connection, msg):
     try:
         rt = hass.data.get(DOMAIN)
         check(rt is not None, "Editor inaktiv")
@@ -219,8 +247,16 @@ def save(hass, connection, msg):
         outputs = {e for p in profiles.values() for rule in p["lights"] for e in rule["targets"]}
         check(all(row["source"] not in outputs for p in profiles.values() for row in p["lights"]),
               "Verwaltete LEDs können keine Signalquelle sein")
+        compiled = await compile_sequences(hass, profile)
+        check(hass.data.get(DOMAIN) is rt and msg["revision"] == rt.entry.options.get("revision", 0),
+              "Zwischenzeitlich geändert. Neu laden.")
         hass.config_entries.async_update_entry(
             rt.entry, options={"profiles": profiles, "revision": msg["revision"] + 1})
+        for previous in rt.scripts.pop(key, {}).values():
+            if previous.is_running:
+                rt.entry.async_create_background_task(hass, previous.async_stop(), "TxMaster stop")
+        if compiled:
+            rt.scripts[key] = compiled
         rt.profiles = profiles
         rt.bind()
     except (TypeError, KeyError, ValueError) as err:
@@ -239,10 +275,15 @@ async def async_setup(hass, config):
 
 async def async_setup_entry(hass, entry):
     await panel_custom.async_register_panel(
-        hass, PATH, "txul-editor", sidebar_title="TX Ultimate",
-        sidebar_icon="mdi:gesture-tap-button", module_url="/txul-assets/editor.js?v=0.1.0-beta",
+        hass, PATH, "txul-editor", sidebar_title="TxMaster",
+        sidebar_icon="mdi:gesture-tap-button", module_url="/txul-assets/editor.js?v=0.2.0",
         require_admin=True)
     rt = entry.runtime_data = hass.data[DOMAIN] = Runtime(hass, entry)
+    for key, profile in rt.profiles.items():
+        try:
+            rt.scripts[key] = await compile_sequences(hass, profile)
+        except ValueError:
+            LOG.warning("TxMaster sequence unavailable, check device profile in editor")
     entry.async_on_unload(hass.bus.async_listen("esphome.tx_ultimate_easy", rt.touch))
     rt.bind()
     return True
@@ -252,5 +293,8 @@ async def async_unload_entry(hass, entry):
     rt = hass.data.pop(DOMAIN)
     if rt.unsubscribe:
         rt.unsubscribe()
+    for sequences in rt.scripts.values():
+        for sequence in sequences.values():
+            await sequence.async_stop()
     frontend.async_remove_panel(hass, PATH)
     return True
