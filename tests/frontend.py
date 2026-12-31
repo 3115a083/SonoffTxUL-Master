@@ -58,6 +58,13 @@ with sync_playwright() as pw:
     search = page.locator("ha-picker-combo-box input:visible").first
     search.fill("Tx Test Lamp", timeout=6000)
     page.get_by_text("Tx Test Lamp",exact=True).first.click(timeout=6000)
-    assert page.locator("txul-editor").evaluate("el=>el.profile.actions[0].targets[0]")=="light.tx_test"
+    editor = page.locator("txul-editor")
+    for _ in range(40):
+        if editor.evaluate("el=>el.profile.actions[0].targets[0]") == "light.tx_test":
+            break
+        page.wait_for_timeout(100)
+    else:
+        print("Selection",selector.evaluate("el=>el.value"),editor.evaluate("el=>el.profile.actions[0]"))
+        raise AssertionError("Native selection did not reach draft")
     print("Native action editor and entity picker rendered")
     browser.close()
