@@ -22,7 +22,7 @@ async def run():
         await hass.async_block_till_done()
         entry = result["result"]
         assert entry.state.value == "loaded", entry.state
-        from custom_components.txul_master import devices, save
+        from custom_components.txul_master import devices, save_profile
         from types import SimpleNamespace
         from unittest.mock import patch, Mock
         from homeassistant.core import callback
@@ -47,14 +47,29 @@ async def run():
             connection.user.is_admin = True
             profile = dict(actions=[dict(gesture="2:click", action="up", targets=["light.test"], step=15)],
                            lights=[], bells=[], sleep="", home="")
-            save(hass, connection, dict(id=1, revision=0, device="node", profile=profile))
+            await save_profile(hass, connection, dict(id=1, revision=0, device="node", profile=profile))
             connection.send_result.assert_called_once()
+            updated = dict(profile, sequences={"left": [{
+                "if": [{"condition": "state", "entity_id": "light.test", "state": "off"}],
+                "then": [{"action": "light.turn_on", "target": {"entity_id": "light.test"},
+                          "data": {"brightness_step_pct": 24}}]
+            }]})
+            await save_profile(hass, connection, dict(id=2, revision=1, device="node", profile=updated))
+            assert connection.send_result.call_count == 2, connection.send_error.call_args
+            bad = dict(updated, sequences={"left": [{"not_an_action": True}]})
+            await save_profile(hass, connection, dict(id=3, revision=2, device="node", profile=bad))
+            connection.send_error.assert_called_once()
         hass.bus.async_fire("esphome.tx_ultimate_easy", dict(domain="touch", device_id="node",
                             type="button", button_id="2", action="click"))
         await hass.async_block_till_done()
         assert calls == [15], calls
         assert await hass.config_entries.async_reload(entry.entry_id)
-        assert entry.runtime_data.profiles["node"] == profile
+        assert entry.runtime_data.profiles["node"] == updated
+        hass.bus.async_fire("esphome.tx_ultimate_easy", dict(domain="touch", device_id="node",
+                            type="swipe", action="left"))
+        await hass.async_block_till_done()
+        await asyncio.sleep(.2)
+        assert calls == [15, 24], calls
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
