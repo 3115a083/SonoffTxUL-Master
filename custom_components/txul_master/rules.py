@@ -26,6 +26,8 @@ def gesture(data):
         return None
     kind = data.get("type")
     action = str(data.get("action")).replace("-", "_")
+    if kind == "swipe" and action not in ("left", "right", "up", "down"):
+        action = data.get("swipe-direction", data.get("swipe_direction"))
     if kind == "swipe" and action in ("left", "right", "up", "down"):
         return action
     if kind == "multi_touch" and action == "release":
@@ -54,14 +56,27 @@ def matches(rule, value):
         return False
 
 
-def lighting(profile, state):
+def appearance(rule, attrs):
+    color, level = rule["color"], rule["level"]
+    mode = rule.get("mirror", "fixed")
+    rgb = attrs.get("rgb_color")
+    if mode in ("color", "both") and isinstance(rgb, (list, tuple)) and len(rgb) == 3:
+        if all(type(c) is int and 0 <= c <= 255 for c in rgb):
+            color = "#%02x%02x%02x" % tuple(rgb)
+    brightness = attrs.get("brightness")
+    if mode in ("brightness", "both") and type(brightness) is int and 0 <= brightness <= 255:
+        level = max(1, round(100 * brightness / 255))
+    return color, level
+
+
+def lighting(profile, state, attributes=lambda _: {}):
     result = {}
     muted = quiet(profile, state)
     for rule in profile["lights"]:
         active = not muted and matches(rule, state(rule["source"]))
         for entity in rule["targets"]:
             if result.get(entity) is None:
-                result[entity] = (rule["color"], rule["level"]) if active else None
+                result[entity] = appearance(rule, attributes(rule["source"])) if active else None
     return result
 
 
@@ -89,7 +104,11 @@ def validate(p, device, exists):
         check(code in device["gestures"], "Unbekannte Geste")
         check(isinstance(sequence, list) and 1 <= len(sequence) <= 64
               and all(isinstance(step, dict) for step in sequence), "Aktionsfolge prüfen")
-    check(set(p) - {"sequences"} == {"sleep", "home", "actions", "lights", "bells"})
+    check(type(p.get("night_sync", False)) is bool)
+    if p.get("night_sync"):
+        night = device.get("night", {}).get("mode")
+        check(night and p["sleep"] and p["sleep"] != night, "Separates Schlafsignal wählen")
+    check(set(p) - {"sequences", "night_sync"} == {"sleep", "home", "actions", "lights", "bells"})
     for key in ("actions", "lights", "bells"):
         check(isinstance(p[key], list) and len(p[key]) <= 64)
     if p["sleep"] != "":
@@ -113,7 +132,8 @@ def validate(p, device, exists):
     leds = set()
     sources = set()
     for row in p["lights"]:
-        check(set(row) == {"source", "op", "value", "color", "level", "targets"})
+        check(row.get("mirror", "fixed") in ("fixed", "brightness", "color", "both"))
+        check(set(row) - {"mirror"} == {"source", "op", "value", "color", "level", "targets"})
         entity(row["source"], "light switch sensor binary_sensor input_boolean input_number person cover fan media_player schedule group device_tracker")
         sources.add(row["source"])
         check(row["op"] in ("gt", "lt", "is"))

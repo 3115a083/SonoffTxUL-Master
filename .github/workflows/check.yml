@@ -41,7 +41,7 @@ jobs:
           set -eu
           repo=3115a083/SonoffTxUL-Master
           version=$(gh api "repos/$repo/contents/custom_components/txul_master/manifest.json?ref=$GITHUB_SHA" --jq .content | base64 -d | jq -r .version)
-          test "$version" = "0.2.0" || exit 0
-          if ! gh release view v0.2.0 -R "$repo" >/dev/null 2>&1; then
-            gh release create v0.2.0 -R "$repo" --target "$GITHUB_SHA" --latest --title "TX Ultimate Master 0.2.0" --notes "TxMaster mit nativer Entitätsauswahl, Aktionsfolgen und Live-Vorschau. Bestehende Belegungen bleiben erhalten. Nach dem Update Home Assistant neu starten und die Browserseite neu laden."
+          test "$version" = "0.3.0" || exit 0
+          if ! gh release view v0.3.0 -R "$repo" >/dev/null 2>&1; then
+            gh release create v0.3.0 -R "$repo" --target "$GITHUB_SHA" --latest --title "TX Ultimate Master 0.3.0" --notes "Rückgängig nach Reset, Schutz ungespeicherter Änderungen, Wischgesten mit Bereichswahl, gespiegelte Lichtwerte und Nachtmodus. Bestehende Belegungen bleiben erhalten. Nach dem Update Home Assistant neu starten und die Browserseite neu laden."
           fi

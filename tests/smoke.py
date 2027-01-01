@@ -70,6 +70,22 @@ async def run():
         await hass.async_block_till_done()
         await asyncio.sleep(.2)
         assert calls == [15, 24], calls
+        entry.runtime_data.trigger("node", "left", None, "sensor")
+        await asyncio.sleep(.1)
+        assert calls == [15, 24], calls
+        entry.runtime_data.trigger("node", "left", None, "sensor")
+        await asyncio.sleep(.1)
+        assert calls == [15, 24, 24], calls
+        await save_profile(hass, connection, dict(id=4, revision=2, device="node", profile={}))
+        assert "node" not in entry.runtime_data.profiles
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        assert entry.options["undo"]["node"] == updated
+        with patch("custom_components.txul_master.devices", return_value={"node": {
+                "gestures": ["left", "2:click"], "leds": {}, "speaker": None}}):
+            await save_profile(hass, connection, dict(id=5, revision=3, device="node",
+                                                      profile=entry.options["undo"]["node"]))
+        assert entry.runtime_data.profiles["node"] == updated
+        assert not entry.options["undo"]
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 

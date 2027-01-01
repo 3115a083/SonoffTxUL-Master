@@ -77,3 +77,21 @@ class Tests(unittest.TestCase):
         for invalid in ("text", [], ["text"], [{}] * 65):
             self.p["sequences"] = {"left": invalid}
             self.assertRaises(ValueError, self.validate)
+
+    def test_swipe_directions(self):
+        for direction in ("left", "right", "up", "down"):
+            data = {"domain": "touch", "type": "swipe", "swipe-direction": direction}
+            self.assertEqual(rules.gesture(data), direction)
+            self.assertEqual(rules.gesture(dict(data, action=direction)), direction)
+        self.assertIsNone(rules.gesture({"domain": "touch", "type": "swipe", "action": "invalid"}))
+
+    def test_mirror(self):
+        self.p["lights"][1]["mirror"] = "both"
+        self.validate()
+        attrs = {"rgb_color": [32, 64, 255], "brightness": 128}
+        outputs = rules.lighting(self.p, self.s.get, lambda _: attrs)
+        self.assertEqual(outputs["light.top"], ("#2040ff", 50))
+        self.assertEqual(outputs["light.left"], ("#ff0000", 30))
+        self.assertEqual(rules.lighting(self.p, self.s.get)["light.top"], ("#00ff00", 10))
+        self.s["input_boolean.sleep"] = "on"
+        self.assertIsNone(rules.lighting(self.p, self.s.get, lambda _: attrs)["light.top"])
