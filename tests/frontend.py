@@ -66,5 +66,16 @@ with sync_playwright() as pw:
     else:
         print("Selection",selector.evaluate("el=>el.value"),editor.evaluate("el=>el.profile.actions[0]"))
         raise AssertionError("Native selection did not reach draft")
+    page.locator("txul-editor [data-cmd='gesture/left']").click()
+    page.locator("txul-editor summary").click()
+    page.locator("txul-editor ha-area-picker").wait_for(timeout=10000)
+    assert page.locator("txul-editor [data-cmd='room']").is_disabled()
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.evaluate("""() => {
+        history.pushState({}, "", "/other-panel")
+        window.dispatchEvent(new CustomEvent("location-changed"))
+    }""")
+    assert page.evaluate("location.pathname") != "/other-panel"
+    assert editor.evaluate("el=>el.dirty")
     print("Native action editor and entity picker rendered")
     browser.close()

@@ -1,3 +1,11 @@
+# 0.3.0 · 01.01.2027
+
+- Bestätigung und dauerhaftes Rückgängigmachen der letzten zurückgesetzten Belegung bis zum nächsten Speichern.
+- Warnung bei ungespeicherten Änderungen.
+- Statuslicht mit dynamischer Farbe und Helligkeit.
+- Wischgesten mit Raumvorlage, Binärsensoren und Schutz vor Doppelauslösung.
+- Firmware-Nachtmodus mit optionaler Kopplung an das Schlafsignal.
+
 # 0.2.0 · 31.12.2026
 
 - TxMaster in der Seitenleiste. Speichern und Neu laden als Symbole in der Kopfzeile.

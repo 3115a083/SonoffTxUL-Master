@@ -86,6 +86,47 @@ async def run():
                                                       profile=entry.options["undo"]["node"]))
         assert entry.runtime_data.profiles["node"] == updated
         assert not entry.options["undo"]
+        led_calls = []
+
+        @callback
+        def led(call):
+            led_calls.append(call.data)
+
+        @callback
+        def night(call):
+            hass.states.async_set("switch.night", "on" if call.service == "turn_on" else "off")
+
+        hass.services.async_register("light", "turn_on", led)
+        hass.services.async_register("switch", "turn_on", night)
+        hass.services.async_register("switch", "turn_off", night)
+        hass.states.async_set("switch.night", "off")
+        hass.states.async_set("input_boolean.sleep", "off")
+        hass.states.async_set("light.side", "off")
+        hass.states.async_set("light.room", "on", {"rgb_color": [1, 2, 3], "brightness": 128})
+        mirror = dict(source="light.room", targets=["light.side"], op="is", value="on",
+                      color="#aaaaaa", level=40, mirror="both")
+        profile = dict(updated, night_sync=True, sleep="input_boolean.sleep", lights=[mirror])
+        device = dict(gestures=["2:click", "left"], leds={"light.side": "Left"},
+                      night={"mode": "switch.night"}, speaker=None)
+        with patch("custom_components.txul_master.devices", return_value={"node": device}):
+            await save_profile(hass, connection, dict(id=6, revision=4, device="node", profile=profile))
+        await asyncio.sleep(.35)
+        assert led_calls[-1]["brightness_pct"] == 50, led_calls
+        hass.states.async_set("light.room", "on", {"rgb_color": [20, 40, 60], "brightness": 255})
+        await asyncio.sleep(.35)
+        assert led_calls[-1]["brightness_pct"] == 100
+        assert list(led_calls[-1]["rgb_color"]) == [20, 40, 60]
+        hass.states.async_set("input_boolean.sleep", "on")
+        await asyncio.sleep(.35)
+        assert hass.states.get("switch.night").state == "on"
+        count = len(led_calls)
+        hass.states.async_set("light.room", "on", {"brightness": 64})
+        await asyncio.sleep(.35)
+        assert count == len(led_calls)
+        hass.states.async_set("input_boolean.sleep", "off")
+        await asyncio.sleep(1.1)
+        assert hass.states.get("switch.night").state == "off"
+        assert led_calls[-1]["brightness_pct"] == 25
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
