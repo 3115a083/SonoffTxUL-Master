@@ -36,7 +36,61 @@ class Editor extends HTMLElement {
       })
     }
   }
+
+  connectedCallback(){
+    this.events?.abort()
+    this.events=new AbortController()
+    const options={capture:true,signal:this.events.signal}
+    const path=location.pathname
+    const originURL=location.href
+    const previousState=history.state
+    const permit=()=>{
+      if(!this.dirty)return true
+      if(!confirm("Ungespeicherte Änderungen verwerfen und TxMaster verlassen?"))return false
+      this.dirty=false
+      return true
+    }
+    const route=event=>{
+      if(location.pathname===path||!this.dirty||permit())return
+      event.stopImmediatePropagation()
+      history.replaceState(previousState,"",originURL)
+    }
+    window.addEventListener("location-changed",route,options)
+    window.addEventListener("popstate",route,options)
+    window.addEventListener("beforeunload",event=>{
+      if(!this.dirty)return
+      event.preventDefault()
+      event.returnValue=true
+    },options)
+    window.addEventListener("click",event=>{
+      if(!this.dirty||event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button!==0)return
+      const a=event.composedPath().find(el=>el instanceof HTMLAnchorElement&&el.hasAttribute("href"))
+      if(!a||a.download||a.target&&a.target!=="_self"||a.origin!==location.origin||a.pathname===path)return
+      if(!permit()){event.preventDefault();event.stopImmediatePropagation()}
+    },options)
+  }
+  resetDialog(){
+    const dialog=document.createElement("dialog")
+    dialog.innerHTML=`<h2>Belegung zurücksetzen?</h2><p>Alle Gesten, Lichtregeln, Klingeln und Ruhebedingungen für <b>${html(this.device?.name||"dieses Gerät")}</b> werden entfernt. Die verwalteten LEDs gehen aus.</p>
+    <p>Die gespeicherte Belegung kannst du bis zum nächsten Speichern wiederherstellen.${this.dirty?" Ungespeicherte Änderungen gehen verloren.":""}</p>
+    <form method="dialog"><button value="cancel" autofocus>Abbrechen</button><button class="danger" value="reset">Zurücksetzen</button></form>`
+    dialog.addEventListener("close",()=>{
+      dialog.remove()
+      if(dialog.returnValue==="reset")this.save(true)
+    },{once:true})
+    this.root.append(dialog)
+    dialog.showModal()
+  }
+  roomPreset(){
+    if(!["left","right","up","down"].includes(this.gesture))return ""
+    const id=this.inputs.push({key:"room",label:"Bereich auswählen",v:"",selector:{area:{}}})-1
+    return `<details class="preset"><summary>Alle Lampen im Bereich aus</summary>
+      <div class="picker" data-slot="${id}"></div>
+      <button disabled data-cmd="room">Zur Aktionsfolge hinzufügen</button></details>`
+  }
+
   disconnectedCallback(){
+    this.events?.abort()
     cancelAnimationFrame(this.frame)
     this.frame=null
   }
@@ -46,7 +100,7 @@ class Editor extends HTMLElement {
     if(this.profile)this.draw()
     try{
       this.data=await this.h.callWS({type:"txul_master/read"})
-      this.choose((this.data.devices[this.key]||this.data.profiles[this.key]?this.key:null)||Object.keys(this.data.devices)[0]||Object.keys(this.data.profiles)[0],true)
+      this.choose((this.data.devices[this.key]||this.data.profiles[this.key]||this.data.undo?.[this.key]?this.key:null)||Object.keys(this.data.devices)[0]||Object.keys(this.data.profiles)[0],true)
     }catch(e){this.error=e.message||"Verbindung fehlgeschlagen"}
     finally{this.busy=false;this.draw()}
   }
@@ -63,19 +117,19 @@ class Editor extends HTMLElement {
   }
   get device(){return this.data?.devices[this.key]}
   get states(){return this.h.states}
-  async save(remove=false){
-    if(remove&&!confirm("Alle Regeln dieses Schalters entfernen?"))return
+  async save(remove=false,restore=false){
+    if(restore&&this.dirty&&!confirm("Entwurf verwerfen und gespeicherte Belegung wiederherstellen?"))return
     this.busy=true
     this.error=this.note=""
     this.draw()
     try{
-      const payload=structuredClone(this.profile)
+      const payload=structuredClone(restore?this.data.undo[this.key]:this.profile)
       for(const row of payload.actions)row.step=Number(row.step)
       for(const row of payload.lights)row.level=Number(row.level)
       this.data=await this.h.callWS({type:"txul_master/save",revision:this.data.revision,device:this.key,profile:remove?{}:payload})
-      if(remove)this.choose(Object.keys(this.data.devices)[0],true)
+      if(remove||restore)this.choose(this.key,true)
       this.dirty=false
-      this.note=remove?"Regeln entfernt":"Gespeichert"
+      this.note=remove?"Belegung zurückgesetzt":restore?"Belegung wiederhergestellt":"Gespeichert"
     }catch(e){this.error=e.message||"Speichern fehlgeschlagen"}
     finally{this.busy=false;this.draw()}
   }
@@ -91,6 +145,7 @@ class Editor extends HTMLElement {
     const row=index===undefined?this.profile:this.profile[this.tab][index]
     const key=el.dataset.key
     if(key.startsWith("target"))row.targets[Number(key.slice(6))]=el.value
+    else if(key==="night_sync")row.night_sync=el.value==="on"
     else row[key]=el.value
     this.mark()
     this.preview()
@@ -102,7 +157,7 @@ class Editor extends HTMLElement {
       return
     }
     if(op==="pick"){
-      this.selected=this.selected===n?null:n
+      this.selected=this.selected===n&&this.gesture?.includes(":")?null:n
       this.chosen=this.selected?this.selected+":click":null
       this.tab="actions"
       this.draw()
@@ -113,7 +168,22 @@ class Editor extends HTMLElement {
     if(op==="sample"){this.sample=this.sample===+n?null:+n;this.draw();return}
     if(op==="delete"||op==="raise")this.sample=null
     if(op==="tab"){this.sample=null;this.tab=n;this.draw();return}
-    if(op==="save"||op==="reset"){this.save(op==="reset");return}
+    if(op==="night"){
+      const entityId=this.device.night[n]
+      if(entityId)this.dispatchEvent(new CustomEvent("hass-more-info",{detail:{entityId},bubbles:true,composed:true}))
+      return
+    }
+    if(op==="reset"){this.resetDialog();return}
+    if(op==="undo"){this.save(false,true);return}
+    if(op==="save"){this.save();return}
+    if(op==="room"){
+      if(!this.area)return
+      const seq=this.profile.sequences[this.gesture]??=[]
+      seq.push({action:"light.turn_off",target:{area_id:[this.area]}})
+      this.mark()
+      this.draw()
+      return
+    }
     if(op==="add"){
       const item={
         actions:{gesture:this.gesture,action:"toggle",targets:[""],step:15},
@@ -163,6 +233,12 @@ class Editor extends HTMLElement {
         event.stopPropagation()
         if(this.busy||!host.isConnected)return
         const value=event.detail.value
+        if(key==="room"){
+          this.area=typeof value==="string"&&value?value:null
+          el.value=this.area||""
+          this.root.querySelector('[data-cmd="room"]').disabled=!this.area
+          return
+        }
         if(key==="sequence"){
           if(!Array.isArray(value))return
           const seq=this.profile.sequences
@@ -191,12 +267,15 @@ class Editor extends HTMLElement {
   }
   actions(){
     const code=this.gesture
-    const gestures=this.device.gestures.filter(g=>this.selected?g.startsWith(this.selected+":"):!g.includes(":"))
+    const gestures=this.device.gestures.filter(g=>!g.includes(":")||g.startsWith(this.selected+":"))
     const chips=gestures.map(g=>`<button data-gesture="${html(g)}" data-cmd="gesture/${html(g)}" aria-pressed="${code===g}">${html(labels[g.split(":").pop()])}<span></span></button>`).join("")
     const quick=this.profile.actions.map((r,i)=>r.gesture===code?this.card(r,i):"").join("")
     const seq=this.profile.sequences[code]||[]
     const idx=this.inputs.push({key:"sequence",label:"",v:seq,selector:{action:{optionsInSidebar:false}}})-1
-    return `<h2>${this.selected?"Taste "+this.selected:"Flächengesten"}</h2><div class="chips">${chips}</div>
+    return `<h2>${this.selected?"Taste "+this.selected+" und Flächengesten":"Wischen und Mehrfinger-Tippen"}</h2><div class="chips">${chips}</div>
+    <h3>${html(title(code))}</h3>
+    ${this.roomPreset()}
+    ${this.data.last?.[this.key]?`<p>Zuletzt beim Laden · ${html(title(this.data.last[this.key]))}</p>`:""}
     ${quick}${button("add","+ Kurzbefehl","add")}
     <article class="sequence"><h3>Home Assistant</h3><div class="picker" data-slot="${idx}"></div></article>`
   }
@@ -205,7 +284,13 @@ class Editor extends HTMLElement {
     if(!host||!this.device)return
     const p=this.profile
     const state=e=>this.states[e]?.state
-    const muted=(p.sleep&&state(p.sleep)!=="off")||(p.home&&!["home","on"].includes(state(p.home)))
+    const night=this.device.night
+    for(const node of this.root.querySelectorAll("[data-night]")){
+      const value=state(night[node.dataset.night])
+      node.textContent=value==="on"?"An":value==="off"?"Aus":"Unbekannt"
+    }
+    const nightOn=night?.mode&&state(night.mode)==="on"
+    const muted=nightOn||(p.sleep&&state(p.sleep)!=="off")||(p.home&&!["home","on"].includes(state(p.home)))
     const colors=new Map()
     const sample=this.tab==="lights"?this.sample:null
     for(const [i,r] of p.lights.entries()){
@@ -214,8 +299,17 @@ class Editor extends HTMLElement {
       if(!/^#[0-9a-f]{6}$/i.test(r.color))continue
       if(sample==null&&(!v||["unavailable","unknown"].includes(v)||
         !(r.op==="is"?v===r.value:r.value.trim()!==""&&(r.op==="gt"?+v>+r.value:+v<+r.value))))continue
-      const level=Math.min(100,Math.max(1,Number(r.level)||1))
-      for(const e of r.targets)if(e&&!colors.has(e))colors.set(e,{color:r.color,level})
+      let level=Math.min(100,Math.max(1,Number(r.level)||1))
+      const attrs=this.states[r.source]?.attributes||{}
+      let color=r.color
+      if(["brightness","both"].includes(r.mirror)&&Number.isInteger(attrs.brightness)){
+        level=Math.max(1,Math.min(100,Math.round(attrs.brightness*100/255)))
+      }
+      const rgb=attrs.rgb_color
+      if(["color","both"].includes(r.mirror)&&Array.isArray(rgb)&&rgb.length===3&&rgb.every(x=>Number.isInteger(x)&&x>=0&&x<=255)){
+        color="#"+rgb.map(x=>x.toString(16).padStart(2,"0")).join("")
+      }
+      for(const e of r.targets)if(e&&!colors.has(e))colors.set(e,{color,level})
     }
     const edgeColors=["top","right","bottom","left"].map(edge=>{
       const hit=[...colors].find(([e])=>new RegExp("\\b("+edge+"|all)\\b","i").test(this.device.leds[e]))?.[1]
@@ -227,10 +321,10 @@ class Editor extends HTMLElement {
       const bound=rows.length||Object.keys(p.sequences).some(g=>g.startsWith(key+":"))
       const ids=[...new Set(rows.flatMap(r=>r.targets).filter(Boolean))]
       const on=ids.some(e=>["on","playing","open"].includes(state(e)))
-      return `<button aria-label="Taste ${key}" aria-pressed="${key===this.selected}" data-cmd="pick/${key}" class="${on?"on":bound?"bound":""}">${key}</button>`
-    }).join("")}</div><b>${sample!=null?"Vorschau · Regel "+(sample+1):muted?"Ruhe aktiv":this.selected?"Taste "+this.selected:"Live-Vorschau"}</b>
+      return `<button aria-label="Taste ${key}" aria-pressed="${key===this.selected&&this.gesture.includes(":")}" data-cmd="pick/${key}" class="${on?"on":bound?"bound":""}">${key}</button>`
+    }).join("")}</div><b>${sample!=null?"Vorschau · Regel "+(sample+1):nightOn?"Nachtmodus aktiv":muted?"Ruhe aktiv":this.selected&&this.gesture.includes(":")?"Taste "+this.selected:"Live-Vorschau"}</b>
     <div>${[...colors].map(([e,c])=>`<span><i style="background:${c.color}"></i>${html(this.device.leds[e])} · ${c.level} %</span>`).join("")}</div>
-    ${this.tab==="actions"?`<small>${this.selected?html(title(this.gesture)):"Taste zum Bearbeiten auswählen"}</small>`:""}`
+    ${this.tab==="actions"?`<small>${html(title(this.gesture))}</small>`:""}`
     if(this.previous!==body||!host.firstChild){
       const focus=this.root.activeElement?.dataset.cmd
       host.innerHTML=body
@@ -239,14 +333,15 @@ class Editor extends HTMLElement {
     }
   }
   draw(){
+    this.area=null
     this.inputs=[]
-    const choices=Object.fromEntries(Object.keys(this.data?.profiles||{}).map(k=>[k,"Nicht gefunden · "+k.slice(0,8)]))
+    const choices=Object.fromEntries(Object.keys({...this.data?.profiles,...this.data?.undo}).map(k=>[k,"Nicht gefunden · "+k.slice(0,8)]))
     for(const [id,d] of Object.entries(this.data?.devices||{}))choices[id]=d.name
     const present=!!this.device
     const icon=(id,name,label)=>`<button class="tool" data-cmd="${id}" title="${label}" aria-label="${label}"><ha-icon icon="mdi:${name}"></ha-icon></button>`
     this.root.innerHTML=`<style>${css}</style><header><ha-menu-button></ha-menu-button><h1>TxMaster</h1>${icon("refresh","refresh","Neu laden")}${icon("save","content-save-outline","Speichern")}</header>
-    <main><fieldset ${this.busy?"disabled":""}><div class="line"><select aria-label="Gerät" id="devices">${options(choices,this.key)}</select>${this.key?icon("reset","restore","Belegungen zurücksetzen"):""}</div>
-    <div role="status" id="note">${html(this.error||this.note||(this.dirty?"Ungespeichert":""))}</div>
+    <main><fieldset ${this.busy?"disabled":""}><div class="line"><select aria-label="Gerät" id="devices">${options(choices,this.key)}</select>${this.data?.profiles[this.key]?icon("reset","restore","Belegungen zurücksetzen"):""}</div>
+    ${this.data?.undo?.[this.key]?button("undo","Zurücksetzen rückgängig machen","link"):""}<div role="status" id="note">${html(this.error||this.note||(this.dirty?"Ungespeichert":""))}</div>
     ${present?`<div class="layout"><aside id="preview"></aside><section><nav>${Object.entries(tabs).map(([k,v])=>button("tab/"+k,v,k===this.tab?"active":"")).join("")}</nav>
     ${!this.native?"<p>Home-Assistant-Editor nicht geladen. Öffne einmal Einstellungen, Automationen und lade die Seite neu.</p>":this.tab==="actions"?this.actions():this.content()}</section></div>`:`<p>${this.busy?"Lade Geräte …":"Kein Schalter gefunden. TX Ultimate Easy über ESPHome hinzufügen und neu laden."}</p>`}
     </fieldset></main>`
@@ -267,15 +362,27 @@ class Editor extends HTMLElement {
         (["up","down"].includes(row.action)?field("step","Schritt in %",row.step,"number"):"")+this.targets(row,i)
     }else if(this.tab==="lights"){
       body=this.entity("source","Signalquelle",row.source,"light switch sensor binary_sensor input_boolean input_number person cover fan media_player schedule group device_tracker")+
-        `<div class="grid">${select("op","Bedingung",{is:"Ist gleich",gt:"Über",lt:"Unter"},row.op)}${field("value","Wert",row.value)}${field("color","Farbe",row.color,"color")}${field("level","Helligkeit in %",row.level,"number")}</div>`+this.targets(row,i)
+        select("mirror","Darstellung",{fixed:"Feste Werte",brightness:"Helligkeit übernehmen",color:"Farbe übernehmen",both:"Farbe und Helligkeit übernehmen"},row.mirror||"fixed")+
+        `<div class="grid">${select("op","Bedingung",{is:"Ist gleich",gt:"Über",lt:"Unter"},row.op)}${field("value","Wert",row.value)}${field("color",["both","color"].includes(row.mirror)?"Ersatzfarbe":"Farbe",row.color,"color")}${field("level",["both","brightness"].includes(row.mirror)?"Ersatzhelligkeit in %":"Helligkeit in %",row.level,"number")}</div>`+this.targets(row,i)
     }else{
       body=this.entity("source","Klingel · Signal oder Ereignis",row.source,"binary_sensor input_boolean event")+select("tone","Signalton",{short:"Kurz",double:"Zweiklang",soft:"Einzelton"},row.tone)
     }
     return `<article data-index="${i}"><div class="line"><strong>${this.tab==="actions"?"Kurzbefehl":tabs[this.tab]+" "+(i+1)}</strong>${this.tab==="lights"?button("sample/"+i,this.sample===i?"Live anzeigen":"Vorschau","link"):""}${i&&this.tab==="lights"?button("raise/"+i,"Nach oben"):""}${button("delete/"+i,"Löschen","danger")}</div>${body}</article>`
   }
+
+  nightControls(){
+    const night=this.device.night
+    if(!night?.mode)return ""
+    const names={mode:"Nachtmodus",color:"Nachtfarbe und Helligkeit",sound:"Tastenton unterdrücken",vibration:"Vibration unterdrücken","relay leds":"Relais-LEDs unterdrücken"}
+    return `<article><h3>Nachtmodus am Schalter</h3>
+      <p>Der Schalter übernimmt die LEDs. TxMaster pausiert Statuslicht und Klingelsignale. Die Geräteoptionen öffnen die direkte Steuerung in Home Assistant.</p>
+      ${select("night_sync","Automatik",{"off":"Am Gerät steuern","on":"Dem Schlafsignal folgen"},this.profile.night_sync?"on":"off")}
+      ${Object.entries(names).filter(([id])=>night[id]).map(([id,name])=>`<button class="device-option" data-cmd="night/${id}">${name}<span data-night="${id}"></span></button>`).join("")}</article>`
+  }
+
   content(){
     const p=this.profile
-    if(this.tab==="rest")return `<p>Bei aktivem Schlafmodus oder Abwesenheit bleiben verwaltete LEDs und Klingelsignale aus. Leere Felder deaktivieren die Bedingung. Bei unbekanntem Zustand bleibt es ruhig.</p><article>${this.entity("sleep","Schlafmodus · aktiv bei on",p.sleep,"input_boolean binary_sensor switch schedule")}${this.entity("home","Anwesend · on oder home",p.home,"binary_sensor input_boolean person device_tracker group")}</article>`
+    if(this.tab==="rest")return `<p>Bei aktivem Schlafmodus oder Abwesenheit bleiben verwaltete LEDs und Klingelsignale aus. Leere Felder deaktivieren die Bedingung. Bei unbekanntem Zustand bleibt es ruhig.</p><article>${this.entity("sleep","Schlafmodus · aktiv bei on",p.sleep,"input_boolean binary_sensor switch schedule")}${this.entity("home","Anwesend · on oder home",p.home,"binary_sensor input_boolean person device_tracker group")}</article>${this.nightControls()}`
     const info={
       lights:"Die erste passende Regel je LED zählt. Beispiel: CO2 über 1000 in Rot, darunter Lampenstatus mit Wert on. Für oben und unten zwei Ziele wählen. Fehlende Seiten oder Einzel-LEDs in ESPHome aktivieren.",
       bells:this.device.speaker?"Verknüpfe denselben Klingelsensor in mehreren Räumen. Zwei Sekunden Sperrzeit pro Schalter.":"Kein RTTTL-Ausgang erkannt. ESPHome-Speaker-Modul und Verbindung prüfen."
@@ -330,6 +437,14 @@ h3{margin-top:0}
 .chips{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:16px}
 .chips button{border-radius:24px;padding:8px 12px}
 .chips span:not(:empty){background:var(--accent);color:var(--text-primary-color,white);margin-left:6px;border-radius:14px;padding:1px 7px}
+.device-option{display:flex;width:100%;justify-content:space-between;text-align:left;gap:12px;border-bottom:1px solid var(--line);border-radius:0}
+.device-option span{color:var(--accent)}
+dialog{width:min(420px,90vw);border:0;border-radius:20px;padding:24px;color:inherit;background:var(--surface)}
+dialog::backdrop{background:#0007}
+dialog form{display:flex;justify-content:flex-end;gap:14px}
+.preset{margin:12px 0;background:var(--surface);padding:14px;border-radius:12px}
+summary{cursor:pointer;font-weight:500}
+.preset button{color:var(--accent)}
 section,.layout>*{min-width:0}
 article>.line{flex-wrap:wrap}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}

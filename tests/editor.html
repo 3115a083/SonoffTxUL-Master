@@ -24,6 +24,11 @@ customElements.define("ha-selector",class extends HTMLElement{
  set("target0","light.room")
  if(!find(".plate .on"))throw Error("No live state")
  set("sequence",[{action:"light.turn_off",target:{area_id:"room"}}])
+ click("gesture/left")
+ if(!find('[data-cmd="room"]').disabled)throw Error("Missing area guard")
+ set("room","living")
+ click("room")
+ if(el.profile.sequences.left[0].target.area_id[0]!=="living")throw Error("Room target")
  click("gesture/1:long_press")
  if(find("[data-index]"))throw Error("Wrong gesture")
  click("pick/2")
@@ -44,6 +49,19 @@ customElements.define("ha-selector",class extends HTMLElement{
  click("save")
  await Promise.resolve()
  if(saved.actions.length!==1||!saved.sequences["1:click"]||!saved.bells.length||!saved.lights.length)throw Error("Missing payload")
+ data.profiles.sample=saved
+ el.draw()
+ click("reset")
+ if(!find("dialog[open]"))throw Error("Missing confirmation")
+ find("dialog").close("cancel")
+ el.dirty=true
+ window.confirm=()=>false
+ const link=document.createElement("a")
+ link.href="other.html"
+ document.body.append(link)
+ const ev=new MouseEvent("click",{bubbles:true,cancelable:true})
+ link.dispatchEvent(ev)
+ if(!ev.defaultPrevented||!el.dirty)throw Error("Lost draft")
  document.querySelector("output").textContent="PASS"
 })().catch(err=>document.querySelector('output').textContent=err.stack)
 </script>
